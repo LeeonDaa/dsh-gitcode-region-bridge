@@ -4,6 +4,8 @@ import { resolveConfig } from './lib/config.js';
 import { GitCodeClient } from './lib/gitcode-client.js';
 import { validateJsonSchema } from './lib/schema.js';
 import { Config } from './lib/settings-schema.js';
+import { createFetchAdapter } from './lib/fetch-transport.js';
+import { nodeHttpFetch } from './lib/node-http-fetch.js';
 
 export { Config };
 
@@ -36,14 +38,18 @@ async function selectFetch(ctx) {
     }
     const net = electron?.net ?? electron?.default?.net;
     if (typeof net?.fetch === 'function') {
-      return (input, init) => net.fetch(input, init);
+      return createFetchAdapter({
+        netFetch: (input, init) => net.fetch(input, init),
+        nodeFetch: nodeHttpFetch,
+        logger: ctx.logger,
+      });
     }
     ctx.logger?.warn?.('gitcode-region-bridge: Electron networking is unavailable; using the runtime fetch implementation.');
   }
-  if (typeof globalThis.fetch !== 'function') {
-    throw new Error('gitcode-region-bridge: this DSH runtime has no fetch implementation');
-  }
-  return (input, init) => globalThis.fetch(input, init);
+  return createFetchAdapter({
+    nodeFetch: nodeHttpFetch,
+    logger: ctx.logger,
+  });
 }
 
 function makeTool(definition) {

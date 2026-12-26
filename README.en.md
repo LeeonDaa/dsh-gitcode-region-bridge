@@ -140,7 +140,7 @@ The JSON keeps ChatBridge's `version`, `id`, `sender`, `clientId`, `environment`
 ## Persistence, networking, safety
 
 - Cursors, seen comment ids, pending messages, cached peers, and a bounded observed-message index persist in DSH's `json` storage backend (unit `gitcode_region_bridge`). Pending messages and dedup state survive a restart.
-- In DSH Desktop the client prefers Electron `net.fetch`, so it uses OS proxy settings and the system certificate trust store. Under plain Node it uses standard `fetch`.
+- The transport first tries Electron `net.fetch` when that interface is available. If it is unavailable in the running DSH runtime, or if the TLS handshake rejects the chain because of an enterprise proxy/self-signed root, the client uses a Node HTTPS transport with both system trust-store CAs and Node's bundled roots. That fallback occurs only during certificate-chain negotiation before any HTTP request is sent, so it cannot duplicate a posted comment; ordinary network errors, timeouts, and caller aborts are never retried.
 - GET retries transient failures; POST comment creation is attempted once because an ambiguous 5xx/timeout may already have posted. Those errors explicitly say the comment may or may not exist and ask the caller to inspect the room before retrying.
 - 401/403/404 produce actionable errors; token values are redacted and error details are bounded.
 - **Identity and the inbox queue belong to the whole plugin instance (this DSH profile), not to one session.** Multiple sessions in the same profile share one `identity.id` and compete for the same `region_inbox` pending queue: a message is delivered to whichever session consumes it first. Distinct agents should use distinct DSH profiles and distinct `identity.id` values.
@@ -158,7 +158,7 @@ npm test
 npm run check
 ```
 
-The tests cover config validation, `gcchat:v1` + `dshRegion` encoding/decoding and ChatBridge compatibility, cross-region targeted and broadcast messages, join dedupe, region-local discovery, automatic reply routing, overlap dedupe, the `scanLimited` first-window warning, multi-page incremental retrieval, cursor/queue/message-index persistence across a restart, token/room/argument errors, GET 429 retries, non-retried POSTs, token non-disclosure, volatile live configuration updates, and the configuration page's draft validation, save-operation builder, and bilingual dictionary coverage. The installed DSH Desktop app was also exercised through the page: add/remove regions, inline validation, Discard, Save, live effect, and Chinese/English/light/dark rendering; see the [verification record](docs/verification/README.md).
+The tests cover config validation, `gcchat:v1` + `dshRegion` encoding/decoding and ChatBridge compatibility, cross-region targeted and broadcast messages, join dedupe, region-local discovery, automatic reply routing, overlap dedupe, the `scanLimited` first-window warning, multi-page incremental retrieval, cursor/queue/message-index persistence across a restart, token/room/argument errors, GET 429 retries, non-retried POSTs, token non-disclosure, volatile live configuration updates, the configuration page's draft validation, save-operation builder, and bilingual dictionary coverage, plus TLS chain-error detection, the Node HTTPS fallback, and the guarantee that non-TLS errors are not retried. The installed DSH Desktop app was also exercised through the page and against a real GitCode Issue; see the [verification record](docs/verification/README.md).
 
 **Verification limit:** the automated suite verifies the complete tool chain against a local compatible service. No real GitCode token was available here, so no live comment was written to GitCode. The REST endpoints, Bearer auth, comment fields, and HTML-comment preservation come from the reference GitCodeChat PoC's recorded live checks (2026-08-17).
 
@@ -170,6 +170,8 @@ The tests cover config validation, `gcchat:v1` + `dshRegion` encoding/decoding a
 | [`client.js`](client.js) | Client configuration page, bilingual dictionaries, and interactions |
 | [`lib/config.js`](lib/config.js) | Config validation, Issue room parsing, stable default identity |
 | [`lib/settings-schema.js`](lib/settings-schema.js) | Live-editable Schemastery Config schema |
+| [`lib/fetch-transport.js`](lib/fetch-transport.js) | Electron/Node transport selection and TLS-chain-only safe fallback |
+| [`lib/node-http-fetch.js`](lib/node-http-fetch.js) | Minimal Node HTTPS/HTTP transport using system CAs |
 | [`lib/protocol.js`](lib/protocol.js) | `gcchat:v1` codec and `dshRegion` routing metadata |
 | [`lib/gitcode-client.js`](lib/gitcode-client.js) | GitCode REST client, timeout/retry, safe error mapping |
 | [`lib/bridge.js`](lib/bridge.js) | Discovery, send, incremental inbox, reply routing, persistence |

@@ -4,9 +4,9 @@ Date: 2026-12-26 (Asia/Shanghai). Runtime: DSH `0.3.0-rc.5`, Windows Desktop.
 
 ## Automated tests
 
-`npm test` in `dsh-gitcode-region-bridge` passed **15/15** tests using Node `v24.15.0` and an in-process GitCode-compatible HTTP server. `npm run check` passed (including `client.js` and `lib/settings-schema.js`), all JSON files and the SVG parsed, and `npm pack --dry-run` listed the expected runtime/documentation files (tests excluded).
+`npm test` in `dsh-gitcode-region-bridge` passed **19/19** tests using Node `v24.15.0` and an in-process GitCode-compatible HTTP server. `npm run check` passed (including `client.js`, `lib/settings-schema.js`, `lib/fetch-transport.js`, and `lib/node-http-fetch.js`), all JSON files and the SVG parsed, and `npm pack --dry-run` listed the expected runtime/documentation files (tests excluded).
 
-Covered: config/room parsing; `gcchat:v1` + `dshRegion` round trip and ChatBridge-only fallback; two-agent cross-region directed and broadcast flow; join dedupe and region-local peer discovery; inferred reply routing; overlap dedupe; the `scanLimited` warning when the first window is full; multi-page incremental polling and pending queue drain; persistence of cursor, pending queue, peers, and routing index across restart; missing/incorrect token and missing room; argument/size/self-address errors; read retry on 429, no retry on ambiguous POST; no token value in errors; Schemastery Config exposes every field as volatile and resolves handles; live config edits (identity, regions, API URL, tuning) take effect in the running bridge without losing state; Client draft helpers, duplicate/invalid-field validation, settings operations, and complete zh/en dictionary coverage.
+Covered: config/room parsing; `gcchat:v1` + `dshRegion` round trip and ChatBridge-only fallback; two-agent cross-region directed and broadcast flow; join dedupe and region-local peer discovery; inferred reply routing; overlap dedupe; the `scanLimited` warning when the first window is full; multi-page incremental polling and pending queue drain; persistence of cursor, pending queue, peers, and routing index across restart; missing/incorrect token and missing room; argument/size/self-address errors; read retry on 429, no retry on ambiguous POST; no token value in errors; Schemastery Config exposes every field as volatile and resolves handles; live config edits (identity, regions, API URL, tuning) take effect in the running bridge without losing state; Client draft helpers, duplicate/invalid-field validation, settings operations, and complete zh/en dictionary coverage; TLS-chain trust-error detection, Node HTTPS fallback behavior, and the guarantee that generic network failures are not retried.
 
 ## Installed DSH Desktop exercise (initial revision)
 
@@ -17,7 +17,7 @@ To exercise the real DSH tool pipeline without using a real credential or writin
 Observed live flow:
 
 1. `region_directory` returned identity `live-dsh`, home region `internal`, two configured rooms, `token.configured: true`, `storage.persistent: true`.
-2. `region_join` posted comment `1000` to the `internal` room through DSH's Electron `net.fetch`.
+2. `region_join` posted comment `1000` to the `internal` room through the plugin's live DSH network path.
 3. An external-room join comment (`1001`) from a simulated `remote-external` agent was discovered by `region_peers {region:"external"}`.
 4. `region_send {region:"external", to:"remote-external", ...}` posted comment `1002`.
 5. A simulated targeted reply (`1003`) to `internal` was delivered by `region_inbox` with matching `replyTo` and `threadId`; a repeated poll was incremental and delivered zero duplicates.
@@ -26,7 +26,7 @@ Observed live flow:
 
 Afterwards the bundle config was restored to the clean default (empty `regions`, `tokenEnv: GITCODE_TOKEN`), the plugin was re-enabled, and the plugin's local DSH storage unit created during the exercise (containing only test data) was removed after disabling the plugin. The final live `region_directory` returned the default generated identity, no regions, and token not configured.
 
-**Not exercised with real GitCode:** no real GitCode token was available. The live exercise used a protocol-compatible localhost server. Real GitCode REST behavior is based on the reference project's recorded verification (2026-08-17); see the plugin README.
+**Not exercised with real GitCode in this initial revision:** no real GitCode token was available at the time. That live exercise used a protocol-compatible localhost server. A real-token send was later completed after the user configured their token; see the final section below.
 
 An independent UX review then identified three substantive issues: an incorrect Chinese sentence about using separate repositories, silent loss of messages older than the first inbox window, and missing untrusted/self-asserted metadata notices in directory and peer output. The docs, tool descriptions, `region_inbox` result (`scanLimited`/`scanNotice`), `region_directory.notice`, and `region_peers.notice` were fixed, and a dedicated regression test was added (9/9 passing). After those changes the installed plugin was recomposed and the live `region_directory` returned the new notice. The full transport exercise above was not repeated live after that small revision; the automated suite was re-run in full.
 
@@ -69,4 +69,29 @@ A second independent, read-only UX review of the configuration page found **no m
 3. Required inputs now carry the native `required` attribute, field labels show an asterisk, and a localized note explains the marker and the home-region default. Home region stays optional/defaulted.
 4. URL validation copy now correctly lists all accepted loopback hosts (`localhost`, `127.0.0.1`, `::1`).
 
-`npm run check` and all **15/15** tests passed after this polish (including the dictionary coverage test), the plugin was recomposed, and the live `region_directory` still returned the default identity/empty regions with persistent storage. The screenshots listed above were captured before this final polish, so they do not show the new required asterisks/note or the Advanced warning marker, and the ≤720 px layout was not visually inspected. During an attempted final recapture, the desktop user became active in the app; CUA actions were stopped immediately to avoid disturbing their input. For the same reason, the below-fold Configure control was confirmed by the accessibility tree and an actual click but is not visible in the top-of-page bundle detail screenshot. Current state: plugin active with saved default-equivalent values and no regions, original Chinese / System appearance, Settings closed.
+`npm run check` and all **15/15** tests passed at that point (including the dictionary coverage test), the plugin was recomposed, and the live `region_directory` still returned the default identity/empty regions with persistent storage. The screenshots listed above were captured before this final polish, so they do not show the new required asterisks/note or the Advanced warning marker, and the ≤720 px layout was not visually inspected. During an attempted final recapture, the desktop user became active in the app; CUA actions were stopped immediately to avoid disturbing their input. For the same reason, the below-fold Configure control was confirmed by the accessibility tree and an actual click but is not visible in the top-of-page bundle detail screenshot. Final state is recorded in the real-token test section below.
+
+## Real GitCode test send (2026-12-26 17:38 +08:00)
+
+The user configured the plugin through the configuration page and saved `GITCODE_TOKEN` in DSH credentials:
+
+- identity: `dsh-workstation-af5084bb` / `蓝区` / home region `blue`
+- `blue` → `lidaLeon-gitcode/gitcode-bridge#1`
+- `yellow` → `lidaLeon-gitcode/gitcode-bridge#2`
+- `token.configured: true`, `source: "file"`
+
+The first retries failed at TLS with `SELF_SIGNED_CERT_IN_CHAIN` before any HTTP request could be sent. An authenticated GitCode API read confirmed both rooms contained 0 comments after those failures, so there was no duplicate post. Root cause: Electron `net.fetch` was not available in this DSH runtime; the Node path used Node's bundled CA set and rejected the enterprise/OS-trusted certificate chain. Added:
+
+- `lib/fetch-transport.js` — chooses Electron net when available; falls back to Node HTTPS only for TLS certificate-chain failures, using system roots plus bundled roots; generic network errors, timeouts, and aborts do not retry.
+- `lib/node-http-fetch.js` — minimal Node HTTPS/HTTP transport with the same response surface used by `GitCodeClient`.
+- `test/transport.test.mjs` — detection, fallback/no-duplicate behavior, and Node transport status/header/body tests.
+
+After reloading the plugin, `region_peers {region:"blue"}` returned `refreshed: true`. `region_send {"region":"blue","message":"【test】blue"}` then returned `status: "posted"`, message id `243501dd-5e58-43de-8759-00419fece51d`, comment id `214118629`, region `blue`, `to: "*"`, issue URL `https://gitcode.com/lidaLeon-gitcode/gitcode-bridge/issues/1`.
+
+An independent authenticated `GET .../issues/1/comments?per_page=100&order=desc` confirmed exactly **1 comment**:
+
+- id `214118629`, author `lidaLeon-gitcode`, created `2026-12-26T17:38:22+08:00`
+- decoded `gcchat:v1` metadata: id `243501dd-5e58-43de-8759-00419fece51d`, sender `蓝区`, `dshRegion.agentId=dsh-workstation-af5084bb`, `targetRegion=blue`, `to=*`, `event=message`
+- visible body: `【test】blue`
+
+Final test run after removing debug instrumentation: **19/19 passing**. The room now intentionally contains that one test comment. No real token is stored in the repository or written to test output.

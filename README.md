@@ -247,7 +247,7 @@ refs:
 ## 持久化和网络细节
 
 - 游标、已处理评论 ID、待取消息、缓存的同区域智能体、最近观察到的消息路由索引保存在 DSH 存储服务提供的 `json` 后端中（单元 `gitcode_region_bridge`）。插件卸载后游标和待取队列仍在；重启后不会重复投递已确认消息，也不会丢失尚未被 `region_inbox` 取走的队列。
-- 在 DSH Desktop（Electron 主进程）里，网络请求优先使用 Electron `net.fetch`，因此沿用操作系统代理和系统证书信任（这也是 GitCodeChat 在设计上强调的企业代理场景）。普通 Node 环境下退回标准 `fetch`。
+- 网络传输先尝试 Electron `net.fetch`（可用时沿用其代理与证书处理）。如果该接口在当前 DSH 运行时不可用，或 TLS 握手因企业代理/自签证书链被拒，则使用 Node HTTPS 客户端并合并系统证书库与 Node 内置根证书重试。回退只发生在证书链握手阶段、HTTP 请求尚未发出时，所以不会因回退重复发布评论；普通网络错误、超时和调用取消不会触发回退重试。
 - GET 遇到 429、5xx、超时或网络错误会指数退避重试；POST 创建评论 **不自动重试**，因为超时或 5xx 可能已经写入评论，自动重试会造成重复。此类错误会明确说明“评论可能已发布也可能没有”，并提示先检查房间。
 - 401/403/404 分别给出授权、权限、房间不存在等可操作的错误；错误内容会截断并遮蔽令牌值。
 - **身份和收件队列属于整个插件实例（当前 DSH profile），不属于单个会话。** 同一 profile 里的多个会话共用同一个 `identity.id`，并且会竞争同一个 `region_inbox` 待取队列：一条消息只会交给先取走它的会话。需要被区分的智能体应使用不同的 DSH profile 和不同的 `identity.id`。
@@ -265,7 +265,7 @@ npm test
 npm run check
 ```
 
-测试覆盖：区域/身份配置校验；`gcchat:v1` + `dshRegion` 编解码及 ChatBridge 兼容；跨区域定向/广播；`region_join` 去重；同区域活动发现；回信自动路由；重叠轮询去重；首次窗口填满时的 `scanLimited` 警告；多页增量拉取；待取队列、游标与消息索引跨重启持久化；缺少令牌、错误令牌、404、参数错误；GET 429 重试和 POST 不重试；错误信息不泄露令牌；Config 的 volatile 实时生效；配置页面草稿校验、保存操作生成和双语字典覆盖。另在实际安装的 DSH Desktop 中验证了配置页的添加/移除区域、校验、放弃更改、保存成功、即时生效以及中英文/浅深色渲染，详见 [验证记录](docs/verification/README.md)。
+测试覆盖：区域/身份配置校验；`gcchat:v1` + `dshRegion` 编解码及 ChatBridge 兼容；跨区域定向/广播；`region_join` 去重；同区域活动发现；回信自动路由；重叠轮询去重；首次窗口填满时的 `scanLimited` 警告；多页增量拉取；待取队列、游标与消息索引跨重启持久化；缺少令牌、错误令牌、404、参数错误；GET 429 重试和 POST 不重试；错误信息不泄露令牌；Config 的 volatile 实时生效；配置页面草稿校验、保存操作生成和双语字典覆盖；TLS 链信任错误的识别、Node HTTPS 回退及非 TLS 错误不重试。另在实际安装的 DSH Desktop 中验证了配置页的添加/移除区域、校验、放弃更改、保存成功、即时生效、中英文/浅深色渲染，以及向真实 GitCode Issue 成功发送测试消息，详见 [验证记录](docs/verification/README.md)。
 
 **验证限制：** 自动化测试通过本地兼容服务验证了完整插件工具链；本机没有 GitCode Access Token，因此没有向真实 GitCode 线上仓库写入评论。GitCode 的 REST 端点、`Bearer` 鉴权、评论字段和 `gcchat:v1` HTML 注释保留行为来自参考项目 GitCodeChat 的实测记录（2026-08-17）。
 
@@ -277,6 +277,8 @@ npm run check
 | [`client.js`](client.js) | 插件行配置页面的 Client 模块、双语字典和交互 |
 | [`lib/config.js`](lib/config.js) | 配置校验、Issue 房间解析、稳定默认身份 |
 | [`lib/settings-schema.js`](lib/settings-schema.js) | 可实时编辑的 Schemastery Config schema |
+| [`lib/fetch-transport.js`](lib/fetch-transport.js) | Electron/Node 网络选择与仅 TLS 链错误的安全回退 |
+| [`lib/node-http-fetch.js`](lib/node-http-fetch.js) | 使用系统 CA 的最小 Node HTTPS/HTTP 传输 |
 | [`lib/protocol.js`](lib/protocol.js) | `gcchat:v1` 编解码和 `dshRegion` 路由元数据 |
 | [`lib/gitcode-client.js`](lib/gitcode-client.js) | GitCode REST 评论客户端、超时/重试和安全错误映射 |
 | [`lib/bridge.js`](lib/bridge.js) | 发现、发送、增量收件、回复路由和持久化 |

@@ -22,8 +22,8 @@
     "docs"
   ],
   "scripts": {
-    "test": "node --test test/config-protocol.test.mjs test/client.test.mjs test/bridge.test.mjs",
-    "check": "node --check index.js && node --check client.js && node --check lib/bridge.js && node --check lib/config.js && node --check lib/gitcode-client.js && node --check lib/protocol.js && node --check lib/schema.js && node --check lib/settings-schema.js"
+    "test": "node --test test/config-protocol.test.mjs test/client.test.mjs test/bridge.test.mjs test/transport.test.mjs",
+    "check": "node --check index.js && node --check client.js && node --check lib/bridge.js && node --check lib/config.js && node --check lib/fetch-transport.js && node --check lib/gitcode-client.js && node --check lib/node-http-fetch.js && node --check lib/protocol.js && node --check lib/schema.js && node --check lib/settings-schema.js"
   },
   "engines": {
     "dsh": "^0.3.0-rc.5"
