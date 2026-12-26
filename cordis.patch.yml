@@ -1,0 +1,8 @@
+- insert:
+    - id: gitcode-region-bridge
+      name: '@local/dsh-gitcode-region-bridge'
+      config:
+        # Replace this empty list with one GitCode Issue room per network region.
+        # Full example and setup steps: README.md (Chinese) or README.en.md.
+        regions: []
+        tokenEnv: GITCODE_TOKEN

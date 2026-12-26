@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="36" height="36" viewBox="0 0 36 36" fill="none">
+  <defs>
+    <linearGradient id="grb-left-node" x1="5" y1="12" x2="13" y2="24" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#3B7DDD"/>
+      <stop offset="1" stop-color="#2458AE"/>
+    </linearGradient>
+    <linearGradient id="grb-right-node" x1="23" y1="12" x2="32" y2="24" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#1BA89A"/>
+      <stop offset="1" stop-color="#0E7F78"/>
+    </linearGradient>
+    <mask id="grb-left-cutout" maskUnits="userSpaceOnUse" x="3" y="11" width="13" height="14">
+      <rect width="36" height="36" fill="#fff"/>
+      <circle cx="9.5" cy="18" r="1.55" fill="#000"/>
+    </mask>
+    <mask id="grb-right-cutout" maskUnits="userSpaceOnUse" x="20" y="11" width="13" height="14">
+      <rect width="36" height="36" fill="#fff"/>
+      <circle cx="26.5" cy="18" r="1.55" fill="#000"/>
+    </mask>
+  </defs>
+  <path d="M10 18C13.3 11.7 22.7 11.7 26 18" stroke="#C98725" stroke-width="3" stroke-linecap="round"/>
+  <path d="M10 18C13.3 24.3 22.7 24.3 26 18" stroke="#C98725" stroke-width="3" stroke-linecap="round"/>
+  <rect x="3.8" y="12.1" width="11.4" height="11.8" rx="3.8" fill="url(#grb-left-node)" mask="url(#grb-left-cutout)"/>
+  <rect x="20.8" y="12.1" width="11.4" height="11.8" rx="3.8" fill="url(#grb-right-node)" mask="url(#grb-right-cutout)"/>
+</svg>

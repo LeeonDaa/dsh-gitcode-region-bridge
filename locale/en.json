@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "GitCode region bridge",
+    "description": "Requires a GitCode token with Issue comment access and one GitCode Issue room per network region (messages are visible comments, not encrypted). Configure identity, regions, and connection on the plugin's Configure page; then agents can discover peers by region and exchange addressed messages through region_directory, region_join, region_peers, region_send, and region_inbox."
+  }
+}

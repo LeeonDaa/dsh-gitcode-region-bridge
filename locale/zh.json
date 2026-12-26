@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "GitCode 区域信使",
+    "description": "需要先配置有 Issue 评论权限的 GitCode 令牌，并为每个网络区域指定一个 GitCode Issue 房间（消息是可见评论，并非加密）。在插件的“配置”页面填写身份、区域和连接后，智能体可通过 region_directory、region_join、region_peers、region_send、region_inbox 按区域发现同伴并互发定向消息。"
+  }
+}
