@@ -8,6 +8,8 @@ Here, a **region** is an operator-defined network label such as `internal`, `ext
 
 **Requirements first:** a GitCode Access Token with Issue read/comment-write access, and one GitCode Issue room per network region. Posted messages are visible Issue comments, not encrypted. For two machines to exchange messages, both must map the same region name to the **same** Issue room (`owner/repo#number`).
 
+**DSH compatibility:** plugin 1.1.0 requires DSH `^0.4.0-rc.1` (tested on `0.4.0-rc.1`) and uses `@deepseek-ai/schemastery` `3.21.0`.
+
 ## Tools
 
 | Tool | Purpose | Network access |

@@ -95,3 +95,29 @@ An independent authenticated `GET .../issues/1/comments?per_page=100&order=desc`
 - visible body: `【test】blue`
 
 Final test run after removing debug instrumentation: **19/19 passing**. The room now intentionally contains that one test comment. No real token is stored in the repository or written to test output.
+
+## DSH 0.4.0-rc.1 upgrade (2026-12-28)
+
+After the user upgraded DeepSeek Harness, `cordis_inspect` reported runtime **`0.4.0-rc.1`**. The installed plugin bundle (`@local/dsh-gitcode-region-bridge`, linked from this workspace) was refused with `incompatible-version`: plugin `1.0.0` declared `engines.dsh: "^0.3.0-rc.5"`. No plugin rows/tools were registered in that state.
+
+Upgrade review:
+
+- Read the installed `docs/upgrade-guide/README.md` and checked the applicable adjacent guides after the previous verified runtime `0.3.0-rc.5`: `v0.4.0-alpha.1`, `v0.4.0-alpha.2`, and `v0.4.0-alpha.3`. Their items cover LLM type-map declarations, agent creation, client commands, Conversation scroll marks, timer, workspace files/environment, forge domains, PTC runtime, session search, transcript width variables, workspace/session-stop, Cordis associated service keys, listener options, jobs, pi-ai, and subagent internals. This plugin uses none of those surfaces/changed APIs.
+- Plugin surfaces rechecked against the running version: raw `ctx.tools.register` definitions and `inject: ['tools']`; optional `ctx.get('credentials')` and `ctx.get('storage').backend.get('json').kv`; `ctx.effect`; Client module `slots`, `locale`, `configForms`, `plugins.row.config`; local Schemastery Config schema. The 0.4 `plugins.row.config` contract still exposes `view`, `summary/page`, and `form.state/form.mutate`, matching the page implementation.
+
+Changes made:
+
+- `package.json`: plugin version `1.0.0` → **`1.1.0`**; `engines.dsh` `^0.3.0-rc.5` → **`^0.4.0-rc.1`**; `@deepseek-ai/schemastery` `3.20.1` → **`3.21.0`** (matching the schemastery shipped with DSH 0.4.0-rc.1).
+- `package-lock.json` refreshed by npm for version/dependency changes.
+- README compatibility note updated; no handler or UI migration was required by the 0.4 guides.
+- Final test run after changes: `npm run check` passed, **19/19** tests passed.
+
+Live verification on DSH `0.4.0-rc.1`:
+
+1. `plugin_manager set_bundle target="@local/dsh-gitcode-region-bridge" enabled=true` recomposed the profile: `application: applied`, no warnings. Fresh `list_bundles` entry shows version **1.1.0**, `enabled: true`, `installed: true`, the row `include:gitcode-region-bridge`, and no `error`.
+2. Tools returned again (schema update listed all five): `region_directory` returned the user's saved identity `蓝区`, home region `blue`, rooms `blue`/`yellow`, `token.configured: true`, `storage.persistent: true`; existing storage state survived. `region_peers {"region":"blue"}` returned `refreshed: true` against live GitCode, proving the upgraded Host network path works.
+3. `cordis_inspect Config.listConfigs` reports our plugin entry `status: "schema"`. `Slots.listSubTree root="plugins.row.config"` shows occupant `@local/dsh-gitcode-region-bridge#gitcode-region-bridge`, `active: true`.
+4. In the new 0.4 Plugin Manager UI, the installed plugin detail shows **v1.1.0**, a working **配置** button, and the updated localized metadata. The configuration page rendered with existing values (identity `蓝区`, home `blue`, token reference `GITCODE_TOKEN`, advanced settings collapsible).
+5. Live save test via the page: changed display name to `蓝区·升级测试`, clicked Save → feedback `配置已保存，桥接将立即使用新值。`, Save/Discard disabled; live `region_directory` immediately reported `identity.name = "蓝区·升级测试"` without a plugin restart. Changed back to `蓝区`, saved, and confirmed live `region_directory` again reports `蓝区`; config/write path is intact on 0.4.
+
+Evidence: [DSH 0.4 plugin detail with v1.1.0](dsh-0.4-plugin-detail-zh.webp), [DSH 0.4 configuration page rendering](dsh-0.4-config-page-zh.webp). No real GitCode comment was posted during this upgrade check; the pinned Issue comment from the prior test remains untouched.

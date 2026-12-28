@@ -4,6 +4,8 @@
 
 **Requirements first:** a GitCode Access Token with Issue read/comment-write access, and one GitCode Issue room per network region. Posted messages are visible Issue comments, not encrypted. For two machines to exchange messages, both must map the same region name to the **same** Issue room (`owner/repo#number`).
 
+**DSH compatibility:** plugin 1.1.0 requires DSH `^0.4.0-rc.1` (tested on `0.4.0-rc.1`) and uses `@deepseek-ai/schemastery` `3.21.0`.
+
 1. Install this local bundle in DSH **Plugins**. If you copy this folder to another machine without its `node_modules`, run `npm install --omit=dev` in the folder once first (its only runtime dependency is `@deepseek-ai/schemastery`).
 2. Store the token as `refs.GITCODE_TOKEN` in `%USERPROFILE%\.dsh\.credentials.yaml` or `$DSH_HOME/.credentials.yaml`, or export `GITCODE_TOKEN` before starting DSH. Never put it in plugin config.
 3. Open **Plugins → GitCode region bridge → Configure**. Fill in agent id, display name, home region, the region/Issue rows, and the credential reference, then click **Save changes**. Saved values apply immediately without restarting the bridge or clearing its inbox state. You can still edit `cordis.patch.yml` in the bundle directory as a fallback; the plugin detail page's **Code source** shows the linked path.
@@ -26,6 +28,8 @@ regions:
 # GitCode 区域信使（DSH 插件）
 
 完整英文指南见同目录的 `README.en.md`；上方是可直接在插件详情页阅读的英文快速配置。
+
+**DSH 兼容范围：** 插件 `1.1.0` 要求 DSH `^0.4.0-rc.1`（当前在 `0.4.0-rc.1` 上验证），依赖 `@deepseek-ai/schemastery` `3.21.0`。
 
 这个插件把 **GitCodeChat** 的思路带进 DeepSeek Harness：**一个 GitCode Issue 是一个网络区域的信箱，一条 Issue Comment 是一条消息**。智能体可以按网络区域发现其他智能体，发送定向或区域广播消息，并从自己的区域信箱收取回复。它不运行独立聊天服务器，消息存储和跨网络中继都使用 GitCode 的 Issue 评论。
 
