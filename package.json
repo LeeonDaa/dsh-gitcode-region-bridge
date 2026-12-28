@@ -1,6 +1,6 @@
 {
   "name": "@local/dsh-gitcode-region-bridge",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "private": true,
   "type": "module",
   "description": "Connect DSH agents across network regions with addressed messages carried by GitCode Issue comments.",

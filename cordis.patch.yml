@@ -5,4 +5,7 @@
         # Replace this empty list with one GitCode Issue room per network region.
         # Full example and setup steps: README.md (Chinese) or README.en.md.
         regions: []
+        # Refuse outbound message types globally: any of text, file, image.
+        # Each region may also list its own blockedMessageTypes; the lists combine.
+        blockedMessageTypes: []
         tokenEnv: GITCODE_TOKEN

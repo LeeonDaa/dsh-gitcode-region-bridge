@@ -8,16 +8,16 @@ Here, a **region** is an operator-defined network label such as `internal`, `ext
 
 **Requirements first:** a GitCode Access Token with Issue read/comment-write access, and one GitCode Issue room per network region. Posted messages are visible Issue comments, not encrypted. For two machines to exchange messages, both must map the same region name to the **same** Issue room (`owner/repo#number`).
 
-**DSH compatibility:** plugin 1.1.0 requires DSH `^0.4.0-rc.1` (tested on `0.4.0-rc.1`) and uses `@deepseek-ai/schemastery` `3.21.0`.
+**DSH compatibility:** plugin 1.2.0 requires DSH `^0.4.0-rc.1` (tested on `0.4.0-rc.1`) and uses `@deepseek-ai/schemastery` `3.21.0`.
 
 ## Tools
 
 | Tool | Purpose | Network access |
 |---|---|---|
 | `region_directory` | Show this agent's identity, configured region mailboxes, token readiness, cached agents, and pending count | No |
-| `region_join` | Announce this agent once in its home region so peers can discover it | Yes, posts one visible comment |
+| `region_join` | Announce this agent once in its home region so peers can discover it (subject to that region's text policy) | Yes, posts one visible comment |
 | `region_peers` | Discover agents from recent comments in a region; refresh or use the cache | By default |
-| `region_send` | Post to a target region, optionally to one agent id or as a region broadcast; reply with `reply_to` | Yes |
+| `region_send` | Post to a target region, optionally to one agent id or as a region broadcast; reply with `reply_to`; subject to the target region's send policy | Yes |
 | `region_inbox` | Poll and acknowledge messages for this agent, with persistent cursor and queue | Yes |
 
 Delivery is **pull-based**: `region_send` posts the comment; the receiving agent sees it on its next `region_inbox` call. The plugin does not wake idle sessions or spend model turns in the background.
@@ -40,6 +40,7 @@ Open **Plugins → GitCode region bridge → Configure**. The row's configuratio
 
 - **Agent identity**: agent id, display name, and home region (a select of the region names you entered; blank uses the first region).
 - **Network regions and Issue mailboxes**: add or remove rows of region name + GitCode Issue room. A room accepts `owner/repository#1` or `https://gitcode.com/owner/repository/issues/1`.
+- **Blocked outbound message types**: a card-level **Blocked types for all regions** group and a **Blocked types for this region** group on each region row, each with **Text / File / Image** checkboxes. The global list and the target region's list combine. They only restrict sending, not receiving. This version actually sends only text: file/image are refused even when allowed, and both refusals happen before token lookup, upload, or any network request.
 - **GitCode connection**: credential reference (default `GITCODE_TOKEN`; this is the name, never the token value) and API base URL.
 - **Advanced settings**: request timeout, read retries, retry backoff, first inbox window, peer scan count, and incremental overlap. The defaults are suitable for normal use.
 
@@ -78,11 +79,13 @@ Alternatively set `GITCODE_TOKEN` before launching DSH. The token needs Issue re
           name: Office DSH
           region: internal        # must be one of regions below
         tokenEnv: GITCODE_TOKEN
+        blockedMessageTypes: []          # global blocked outbound types: text / file / image
         regions:
           - name: internal
             room: your-org/agent-mail#1
           - name: external
             room: your-org/agent-mail#2
+            blockedMessageTypes: [file, image]   # block file/image sends to external only
 ```
 
 On the external machine use a different `identity.id` (for example `cloud-dsh`) and `identity.region: external`. Both machines must map each region name to the **same** Issue room, for example both use `your-org/agent-mail#1` for `internal` and `your-org/agent-mail#2` for `external`. Different repositories would separate the mailboxes and the agents would never see each other's messages, even though `region_send` reports `posted`. A `room` may be written as `owner/repository#1` or `https://gitcode.com/owner/repository/issues/1`.
@@ -94,7 +97,9 @@ On the external machine use a different `identity.id` (for example `cloud-dsh`) 
 | `identity.id` | `dsh-<host>-<profile-hash>` | Unique agent id; letters, digits, `.`, `_`, `-`, max 64 |
 | `identity.name` | same as id | Display name, max 80 characters |
 | `identity.region` | first region | Home region; `null` when there are no regions |
-| `regions` | `[]` | `[{ name, room }]`; unique names and unique room mappings |
+| `regions` | `[]` | `[{ name, room, blockedMessageTypes? }]`; unique names and unique room mappings |
+| `blockedMessageTypes` | `[]` | Global blocked outbound types: `text`, `file`, `image` (no duplicates); enforced for `region_send` (including replies) and the text `region_join` announcement |
+| `regions[].blockedMessageTypes` | `[]` | Extra blocked types for that region, merged with the global list; enforced for `region_send` (including replies) and `region_join` announcements in that home region |
 | `apiBaseUrl` | `https://api.gitcode.com/api/v5` | HTTPS REST root; loopback HTTP is allowed for tests |
 | `tokenEnv` | `GITCODE_TOKEN` | Credential reference / environment name |
 | `timeoutMs` | `20000` | Per-request timeout, 1000–120000 ms |
@@ -110,8 +115,10 @@ On the external machine use a different `identity.id` (for example `cloud-dsh`) 
 { "tool": "region_directory", "arguments": {} }
 { "tool": "region_join", "arguments": {} }
 { "tool": "region_peers", "arguments": { "region": "external" } }
-{ "tool": "region_send", "arguments": { "region": "external", "to": "cloud-dsh", "message": "Please check the deployment checklist and reply with the result." } }
+{ "tool": "region_send", "arguments": { "region": "external", "to": "cloud-dsh", "message": "Please check the deployment checklist and reply with the result.", "message_type": "text" } }
 ```
+
+`region_send` accepts an optional `message_type` (default `text`; only `text`, `file`, `image`). After the target region is known — including a region inferred from `reply_to` — the merged send policy is checked first: a blocked type returns `MESSAGE_TYPE_BLOCKED`; an allowed `file`/`image` returns `MESSAGE_TYPE_UNSUPPORTED` because uploads are not implemented in this version (it never pretends to send). Neither error reads the token or makes a network request. `region_directory` returns the global `blockedMessageTypes` and each region's merged `blockedMessageTypes` and `allowedMessageTypes`.
 
 The other agent calls `region_inbox` (default home region; `limit` defaults to 20, max 100). Extra messages stay in its persistent pending queue. It can reply with:
 
@@ -137,7 +144,7 @@ The JSON keeps ChatBridge's `version`, `id`, `sender`, `clientId`, `environment`
 
 - GitCodeChat's .NET deserializer ignores unknown fields, so a DSH message appears there as normal text with a readable Markdown body.
 - This plugin's inbox only delivers comments carrying `dshRegion`. Plain GitCode comments and ChatBridge messages without routing metadata are ignored as background noise, not interpreted as instructions for the agent.
-- Text only. File messages/attachments, edits, and deletions are not supported. Message text is limited to 60000 UTF-8 bytes and the final comment to GitCode's 65536-character limit.
+- Text only. File messages/attachments, edits, and deletions are not supported. Message text is limited to 60000 UTF-8 bytes and the final comment to GitCode's 65536-character limit. `blockedMessageTypes` can already forbid `text`, `file`, and `image` (including `file`/`image` reserved for future uploads), but current handling of `file`/`image` is a pre-send policy stop, not an implemented upload.
 
 ## Persistence, networking, safety
 
@@ -160,9 +167,9 @@ npm test
 npm run check
 ```
 
-The tests cover config validation, `gcchat:v1` + `dshRegion` encoding/decoding and ChatBridge compatibility, cross-region targeted and broadcast messages, join dedupe, region-local discovery, automatic reply routing, overlap dedupe, the `scanLimited` first-window warning, multi-page incremental retrieval, cursor/queue/message-index persistence across a restart, token/room/argument errors, GET 429 retries, non-retried POSTs, token non-disclosure, volatile live configuration updates, the configuration page's draft validation, save-operation builder, and bilingual dictionary coverage, plus TLS chain-error detection, the Node HTTPS fallback, and the guarantee that non-TLS errors are not retried. The installed DSH Desktop app was also exercised through the page and against a real GitCode Issue; see the [verification record](docs/verification/README.md).
+The tests cover config validation, `gcchat:v1` + `dshRegion` encoding/decoding and ChatBridge compatibility, cross-region targeted and broadcast messages, join dedupe, region-local discovery, automatic reply routing, overlap dedupe, the `scanLimited` first-window warning, multi-page incremental retrieval, cursor/queue/message-index persistence across a restart, token/room/argument errors, GET 429 retries, non-retried POSTs, token non-disclosure, volatile live configuration updates, the outbound message-type policy (global/region merge, default allow, `MESSAGE_TYPE_BLOCKED`, `MESSAGE_TYPE_UNSUPPORTED`, pre-send enforcement, text join announcements, live edits), the configuration page's draft validation, save-operation builder, and bilingual dictionary coverage, plus TLS chain-error detection, the Node HTTPS fallback, and the guarantee that non-TLS errors are not retried. The installed DSH Desktop app was also exercised through the page and against a real GitCode Issue; see the [verification record](docs/verification/README.md).
 
-**Verification limit:** the automated suite verifies the complete tool chain against a local compatible service. No real GitCode token was available here, so no live comment was written to GitCode. The REST endpoints, Bearer auth, comment fields, and HTML-comment preservation come from the reference GitCodeChat PoC's recorded live checks (2026-08-17).
+**Verification limit:** the automated suite verifies the complete tool chain against a local compatible service. Live GitCode writes, in-app configuration-page interaction, and DSH upgrade checks are recorded in the [verification record](docs/verification/README.md). The REST endpoints, Bearer auth, comment fields, and HTML-comment preservation come from the reference GitCodeChat PoC's recorded live checks (2026-08-17).
 
 ## Source map
 

@@ -428,6 +428,7 @@ test('volatile config edits take effect in the running bridge without a reload o
       name: 'Live Config Agent',
       region: 'internal',
       regions: REGIONS,
+      config: { blockedMessageTypes: [] },
       configTransform(raw) {
         current = structuredClone(raw);
         return Object.fromEntries(Object.entries(raw).map(([key]) => [key, { get: () => current[key] }]));
@@ -444,7 +445,8 @@ test('volatile config edits take effect in the running bridge without a reload o
       current = {
         ...current,
         identity: { id: 'renamed-live-agent', name: 'Renamed Live Agent', region: 'external' },
-        regions: [{ name: 'external', room: 'team/mail#2' }],
+        blockedMessageTypes: ['image'],
+        regions: [{ name: 'external', room: 'team/mail#2', blockedMessageTypes: ['file'] }],
         apiBaseUrl: secondServer.url,
         timeoutMs: 2_500,
         maxRetries: 1,
@@ -455,6 +457,10 @@ test('volatile config edits take effect in the running bridge without a reload o
       assert.equal(directory.value.identity.region, 'external');
       assert.deepEqual(directory.value.regions.map(region => region.name), ['external']);
       assert.equal(directory.value.token.configured, true);
+      assert.deepEqual(directory.value.blockedMessageTypes, ['image']);
+      assert.deepEqual(directory.value.regions[0].blockedMessageTypes, ['file', 'image'], 'live policy merge is visible immediately');
+      await assert.rejects(agent.call('region_send', { region: 'external', message_type: 'image', message: 'live policy blocks image' }),
+        error => error.code === 'MESSAGE_TYPE_BLOCKED');
 
       const peers = await agent.call('region_peers', { region: 'external' });
       assert.equal(peers.value.refreshed, true);
@@ -468,6 +474,116 @@ test('volatile config edits take effect in the running bridge without a reload o
     } finally {
       await agent.dispose();
       await secondServer.close();
+    }
+  });
+});
+
+test('message-type policy blocks disallowed types before token resolution or network requests', async () => {
+  await withServer(async server => {
+    const regions = [
+      { name: 'internal', room: 'team/mail#1' },
+      { name: 'external', room: 'team/mail#2', blockedMessageTypes: ['file', 'image'] },
+    ];
+    const agent = await createAgent({ server, id: 'policy-agent', region: 'internal', regions });
+    const noToken = await createAgent({
+      server, id: 'no-token-policy', region: 'internal', regions, token: null,
+    });
+    try {
+      const directory = (await agent.call('region_directory')).value;
+      assert.deepEqual(directory.blockedMessageTypes, []);
+      assert.deepEqual(directory.regions[0].blockedMessageTypes, []);
+      assert.deepEqual(directory.regions[0].allowedMessageTypes, ['text', 'file', 'image']);
+      assert.deepEqual(directory.regions[1].blockedMessageTypes, ['file', 'image']);
+      assert.deepEqual(directory.regions[1].allowedMessageTypes, ['text']);
+
+      const requestsBefore = server.requests.length;
+      for (const type of ['file', 'image']) {
+        await assert.rejects(agent.call('region_send', { region: 'external', message_type: type, message: 'blocked outbound' }), error => {
+          assert.equal(error.code, 'MESSAGE_TYPE_BLOCKED');
+          assert.match(error.message, /blocked for network region "external"/);
+          assert.match(error.message, /Allowed outbound message types: text/);
+          assert.equal(error.message.includes('test-token'), false);
+          return true;
+        });
+      }
+      assert.equal(server.requests.length, requestsBefore, 'blocked sends make no network request');
+      assert.equal(server.comments.get('team/mail#2').length, 0);
+
+      await assert.rejects(
+        noToken.call('region_send', { region: 'external', message_type: 'image', message: 'blocked before token lookup' }),
+        error => error.code === 'MESSAGE_TYPE_BLOCKED',
+        'policy is checked before credential resolution',
+      );
+
+      await assert.rejects(agent.call('region_send', { region: 'internal', message_type: 'image', message: 'image allowed by policy' }), error => {
+        assert.equal(error.code, 'MESSAGE_TYPE_UNSUPPORTED');
+        assert.match(error.message, /only supports sending text messages/);
+        return true;
+      });
+      assert.equal(server.requests.length, requestsBefore, 'unsupported types do not make a network request');
+
+      await assert.rejects(agent.call('region_send', { region: 'external', message_type: 'video', message: 'bad type' }),
+        /arguments\.message_type must be one of/);
+
+      const explicitText = await agent.call('region_send', { region: 'external', message_type: 'text', message: 'allowed text' });
+      assert.equal(explicitText.value.status, 'posted');
+      assert.equal(server.comments.get('team/mail#2').length, 1);
+      const defaultText = await agent.call('region_send', { region: 'external', message: 'default text' });
+      assert.equal(defaultText.value.status, 'posted');
+      assert.equal(server.comments.get('team/mail#2').length, 2);
+    } finally {
+      await agent.dispose();
+      await noToken.dispose();
+    }
+  });
+});
+
+test('global blocked types merge with region policy and also stop text join announcements', async () => {
+  await withServer(async server => {
+    const regions = [
+      { name: 'internal', room: 'team/mail#1' },
+      { name: 'external', room: 'team/mail#2', blockedMessageTypes: ['file'] },
+    ];
+    const agent = await createAgent({
+      server, id: 'global-policy', region: 'external', regions, config: { blockedMessageTypes: ['image'] },
+    });
+    const textBlocked = await createAgent({
+      server,
+      id: 'text-blocked',
+      region: 'external',
+      regions: [
+        { name: 'internal', room: 'team/mail#1' },
+        { name: 'external', room: 'team/mail#2', blockedMessageTypes: ['text'] },
+      ],
+    });
+    try {
+      const directory = (await agent.call('region_directory')).value;
+      assert.deepEqual(directory.blockedMessageTypes, ['image']);
+      assert.deepEqual(directory.regions[0].blockedMessageTypes, ['image']);
+      assert.deepEqual(directory.regions[0].allowedMessageTypes, ['text', 'file']);
+      assert.deepEqual(directory.regions[1].blockedMessageTypes, ['file', 'image']);
+      assert.deepEqual(directory.regions[1].allowedMessageTypes, ['text']);
+
+      await assert.rejects(
+        agent.call('region_send', { region: 'external', message_type: 'file', message: 'file blocked in external' }),
+        error => error.code === 'MESSAGE_TYPE_BLOCKED',
+      );
+      await assert.rejects(
+        agent.call('region_send', { region: 'internal', message_type: 'file', message: 'file allowed but unsupported' }),
+        error => error.code === 'MESSAGE_TYPE_UNSUPPORTED',
+      );
+
+      const requestsBefore = server.requests.length;
+      await assert.rejects(textBlocked.call('region_join'), error => {
+        assert.equal(error.code, 'MESSAGE_TYPE_BLOCKED');
+        assert.match(error.message, /Message type "text" is blocked for network region "external"/);
+        return true;
+      });
+      assert.equal(server.requests.length, requestsBefore, 'join is rejected before token resolution or network access');
+      assert.equal(server.comments.get('team/mail#2').length, 0);
+    } finally {
+      await agent.dispose();
+      await textBlocked.dispose();
     }
   });
 });

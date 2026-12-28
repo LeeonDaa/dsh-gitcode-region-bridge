@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { defaultAgentId, parseRoom, resolveConfig } from '../lib/config.js';
+import { defaultAgentId, normalizeBlockedMessageTypes, parseRoom, resolveConfig } from '../lib/config.js';
 import { encodeBridgeMessage, GCCHAT_OPEN, parseBridgeComment } from '../lib/protocol.js';
 import { Config } from '../lib/settings-schema.js';
 
@@ -59,6 +59,38 @@ test('resolveConfig validates regions, identity, URLs, and numeric bounds', () =
   assert.throws(() => resolveConfig({ tokenEnv: 'not-a-ref' }), /tokenEnv/);
 });
 
+test('blockedMessageTypes validates global and per-region outbound policies', () => {
+  const config = resolveConfig({
+    regions: [
+      { name: 'blue', room: 'team/mail#1' },
+      { name: 'yellow', room: 'team/mail#2', blockedMessageTypes: ['image', 'file'] },
+    ],
+    blockedMessageTypes: ['file'],
+  });
+  assert.deepEqual(config.blockedMessageTypes, ['file']);
+  assert.deepEqual(config.regions[0].blockedMessageTypes, []);
+  assert.deepEqual(config.regions[1].blockedMessageTypes, ['file', 'image'], 'canonical order keeps saved config stable');
+
+  const defaults = resolveConfig({ regions: [{ name: 'blue', room: 'team/mail#1' }] });
+  assert.deepEqual(defaults.blockedMessageTypes, []);
+  assert.deepEqual(defaults.regions[0].blockedMessageTypes, []);
+  assert.deepEqual(normalizeBlockedMessageTypes(undefined), []);
+  assert.deepEqual(normalizeBlockedMessageTypes(['text', 'image']), ['text', 'image']);
+
+  assert.throws(() => resolveConfig({ blockedMessageTypes: 'file' }), /blockedMessageTypes must be a list/);
+  assert.throws(() => resolveConfig({ blockedMessageTypes: ['video'] }), /blockedMessageTypes may contain only/);
+  assert.throws(() => resolveConfig({ blockedMessageTypes: ['file', 'file'] }), /blockedMessageTypes lists "file" more than once/);
+  assert.throws(() => resolveConfig({ blockedMessageTypes: [null] }), /blockedMessageTypes may contain only/);
+  assert.throws(
+    () => resolveConfig({ regions: [{ name: 'blue', room: 'team/mail#1', blockedMessageTypes: ['bad'] }] }),
+    /regions\[0\]\.blockedMessageTypes may contain only/,
+  );
+  assert.throws(
+    () => resolveConfig({ regions: [{ name: 'blue', room: 'team/mail#1', blockedMessageTypes: ['text', 'text'] }] }),
+    /regions\[0\]\.blockedMessageTypes lists "text" more than once/,
+  );
+});
+
 test('bridge protocol keeps ChatBridge compatibility and round-trips routing metadata', () => {
   const identity = { id: 'agent-a', name: 'Agent A', region: 'internal' };
   const encoded = encodeBridgeMessage({
@@ -113,7 +145,7 @@ test('bridge protocol keeps ChatBridge compatibility and round-trips routing met
 });
 
 test('Config schema exposes every settings field as live-volatile and resolveConfig reads schema handles', () => {
-  for (const key of ['identity', 'regions', 'apiBaseUrl', 'tokenEnv', 'timeoutMs', 'maxRetries', 'retryBaseMs', 'initialComments', 'rosterScanComments', 'overlapSeconds']) {
+  for (const key of ['identity', 'regions', 'blockedMessageTypes', 'apiBaseUrl', 'tokenEnv', 'timeoutMs', 'maxRetries', 'retryBaseMs', 'initialComments', 'rosterScanComments', 'overlapSeconds']) {
     assert.equal(Config.dict[key].meta.volatile, true, `${key} is volatile`);
   }
   const parsed = Config({
@@ -123,7 +155,8 @@ test('Config schema exposes every settings field as live-volatile and resolveCon
   });
   assert.equal(typeof parsed.identity.get, 'function');
   assert.equal(parsed.identity.get().id, defaultAgentId());
-  assert.deepEqual(parsed.regions.get(), [{ name: 'internal', room: 'team/mail#1' }]);
+  assert.deepEqual(parsed.regions.get(), [{ name: 'internal', room: 'team/mail#1', blockedMessageTypes: [] }]);
+  assert.deepEqual(parsed.blockedMessageTypes.get(), []);
   const resolved = resolveConfig(parsed);
   assert.equal(resolved.identity.region, 'internal');
   assert.equal(resolved.identity.name, defaultAgentId());
@@ -131,4 +164,15 @@ test('Config schema exposes every settings field as live-volatile and resolveCon
   assert.equal(resolved.maxRetries, 4);
   assert.equal(resolved.timeoutMs, 20_000);
   assert.equal(resolved.apiBaseUrl, 'https://api.gitcode.com/api/v5');
+  assert.deepEqual(resolved.blockedMessageTypes, []);
+  assert.deepEqual(resolved.regions[0].blockedMessageTypes, []);
+
+  const policy = Config({
+    blockedMessageTypes: ['image'],
+    regions: [{ name: 'yellow', room: 'team/mail#2', blockedMessageTypes: ['file', 'image'] }],
+  });
+  assert.deepEqual(policy.blockedMessageTypes.get(), ['image']);
+  assert.deepEqual(policy.regions.get(), [{ name: 'yellow', room: 'team/mail#2', blockedMessageTypes: ['file', 'image'] }]);
+  assert.throws(() => Config({ blockedMessageTypes: ['video'] }));
+  assert.throws(() => Config({ regions: [{ name: 'yellow', room: 'team/mail#2', blockedMessageTypes: ['video'] }] }));
 });

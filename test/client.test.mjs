@@ -67,13 +67,63 @@ test('configuration draft helpers round-trip saved values and build complete set
   assert.deepEqual(normalized.regions.map(region => region.name), ['internal', 'external']);
 
   const ops = api.buildOps(draft);
-  assert.equal(ops.length, 10);
+  assert.equal(ops.length, 11);
   assert.deepEqual(ops.find(op => op.path[0] === 'identity'), {
     op: 'set', path: ['identity'], value: { id: 'office-dsh', name: 'Office DSH', region: 'internal' },
   });
-  assert.deepEqual(ops.find(op => op.path[0] === 'regions').value[0], { name: 'internal', room: 'team/mail#1' });
+  assert.deepEqual(ops.find(op => op.path[0] === 'regions').value[0], {
+    name: 'internal', room: 'team/mail#1', blockedMessageTypes: [],
+  });
   assert.equal(typeof ops.find(op => op.path[0] === 'timeoutMs').value, 'number');
   assert.equal(ops.find(op => op.path[0] === 'maxRetries').value, 2);
+});
+
+test('client message-type policy helpers round-trip global and per-region blocked types', () => {
+  assert.deepEqual(api.MESSAGE_TYPES, ['text', 'file', 'image']);
+  assert.deepEqual(api.fromSaved({}).blockedMessageTypes, []);
+  assert.deepEqual(api.fromSaved({}).regions, []);
+  assert.deepEqual(api.fromSaved({ regions: [{ name: 'x', room: 'a/b#1' }] }).regions[0].blockedMessageTypes, []);
+
+  const draft = api.fromSaved({
+    ...validSaved,
+    blockedMessageTypes: ['image'],
+    regions: [
+      { name: 'internal', room: 'team/mail#1', blockedMessageTypes: ['image', 'file', 'bogus'] },
+      { name: 'external', room: 'team/mail#2', blockedMessageTypes: ['file'] },
+    ],
+  });
+  assert.deepEqual(draft.blockedMessageTypes, ['image']);
+  assert.deepEqual(draft.regions[0].blockedMessageTypes, ['file', 'image'], 'saved order and unknown entries are normalized');
+  assert.deepEqual(draft.regions[1].blockedMessageTypes, ['file']);
+  assert.deepEqual(api.validateDraft(draft), {});
+
+  assert.deepEqual(api.toggleBlockedType(['image'], 'file'), ['file', 'image']);
+  assert.deepEqual(api.toggleBlockedType(['image', 'file'], 'image'), ['file']);
+  assert.deepEqual(api.toggleBlockedType([], 'video'), []);
+
+  const ops = api.buildOps({
+    ...draft,
+    blockedMessageTypes: ['image', 'file'],
+    regions: draft.regions.map(region => ({
+      ...region, name: ` ${region.name} `, room: ` ${region.room} `,
+    })),
+  });
+  assert.equal(ops.length, 11);
+  assert.deepEqual(ops.find(op => op.path[0] === 'blockedMessageTypes'), {
+    op: 'set', path: ['blockedMessageTypes'], value: ['file', 'image'],
+  });
+  assert.deepEqual(ops.find(op => op.path[0] === 'regions').value, [
+    { name: 'internal', room: 'team/mail#1', blockedMessageTypes: ['file', 'image'] },
+    { name: 'external', room: 'team/mail#2', blockedMessageTypes: ['file'] },
+  ]);
+
+  assert.equal(api.validateDraft({ ...draft, blockedMessageTypes: ['video'] }).blockedMessageTypes.key, 'invalidBlockedTypes');
+  assert.equal(api.validateDraft({ ...draft, blockedMessageTypes: ['file', 'file'] }).blockedMessageTypes.key, 'invalidBlockedTypes');
+  assert.equal(api.validateDraft({ ...draft, blockedMessageTypes: 'file' }).blockedMessageTypes.key, 'invalidBlockedTypes');
+  assert.equal(
+    api.validateDraft({ ...draft, regions: [{ name: 'internal', room: 'team/mail#1', blockedMessageTypes: ['video'] }] })['regions.0.blockedMessageTypes'].key,
+    'invalidBlockedTypes',
+  );
 });
 
 test('client validation mirrors the host constraints with localized field errors', () => {

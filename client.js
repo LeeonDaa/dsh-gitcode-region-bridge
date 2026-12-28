@@ -9,6 +9,12 @@ window.__ModuleLoader__.load({
     const ROW_KEY = `${PACKAGE_ID}#${ROW_ID}`;
     // DSH settings namespaces use the bundle patch row id, not the loader's include: path.
     const ENTRY_ID = 'gitcode-region-bridge';
+    const MESSAGE_TYPES = ['text', 'file', 'image'];
+    const MESSAGE_TYPE_LABELS = {
+      text: 'messageTypeText',
+      file: 'messageTypeFile',
+      image: 'messageTypeImage',
+    };
 
     const zh = {
       summary: '配置身份、网络区域信箱和 GitCode 连接',
@@ -58,6 +64,15 @@ window.__ModuleLoader__.load({
       rosterScanCommentsHelp: 'region_peers 刷新时扫描的最近评论数（1–100）。',
       overlapSeconds: '增量重叠（秒）',
       overlapSecondsHelp: '增量轮询的 since 回看秒数（0–60），再按评论 ID 去重。',
+      blockedTypesHint: '勾选的类型会被拒绝发送；所有区域的禁止类型与目标区域自己的禁止类型会合并生效。当前版本实际只支持文本发送，文件/图片策略会在任何上传或网络请求前提前拦截。',
+      globalBlockedTypes: '所有区域禁止发送的类型',
+      globalBlockedTypesHint: '对所有区域生效；与每个区域自己的禁止列表合并。',
+      regionBlockedTypes: '此区域禁止发送的类型',
+      regionBlockedTypesHint: '只限制向此区域发送，不会阻止接收该区域的消息。',
+      messageTypeText: '文本',
+      messageTypeFile: '文件',
+      messageTypeImage: '图片',
+      invalidBlockedTypes: '禁止消息类型列表无效。',
       save: '保存更改',
       saving: '正在保存…',
       discard: '放弃更改',
@@ -126,6 +141,15 @@ window.__ModuleLoader__.load({
       rosterScanCommentsHelp: 'Recent comments scanned by a region_peers refresh (1–100).',
       overlapSeconds: 'Incremental overlap (seconds)',
       overlapSecondsHelp: 'Incremental since overlap in seconds (0–60), deduplicated by comment id.',
+      blockedTypesHint: 'Checked types are refused for sending. Global blocked types and the target region\'s own list combine. This version only implements text transport; file/image policy stops any future upload path before a network request. Receiving messages is unaffected.',
+      globalBlockedTypes: 'Blocked in all regions',
+      globalBlockedTypesHint: 'Applies to every region and combines with each region\'s own blocked list.',
+      regionBlockedTypes: 'Blocked in this region',
+      regionBlockedTypesHint: 'Only affects sending to this region; receiving messages from it is unaffected.',
+      messageTypeText: 'Text',
+      messageTypeFile: 'File',
+      messageTypeImage: 'Image',
+      invalidBlockedTypes: 'The blocked-message-type list is invalid.',
       save: 'Save changes',
       saving: 'Saving…',
       discard: 'Discard',
@@ -175,6 +199,14 @@ window.__ModuleLoader__.load({
 .grb-region-legend, .grb-region-row { display: grid; grid-template-columns: minmax(130px, 0.7fr) minmax(260px, 1.8fr) auto; gap: 10px; align-items: start; }
 .grb-region-legend { padding: 0 0 2px; color: var(--dsw-alias-label-secondary); font-size: 12px; }
 .grb-region-cell { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+.grb-policy { display: flex; flex-direction: column; gap: 8px; min-width: 0; margin: 0; padding: 10px 12px 12px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 10px; background: var(--dsw-alias-bg-base); }
+.grb-policy-legend { padding: 0 4px; color: var(--dsw-alias-label-primary); font-size: 12px; font-weight: 500; }
+.grb-policy-options { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 18px; }
+.grb-check { display: inline-flex; align-items: center; gap: 6px; color: var(--dsw-alias-label-primary); font-size: 13px; cursor: pointer; }
+.grb-check-input { width: 15px; height: 15px; margin: 0; accent-color: var(--dsw-alias-brand-primary); }
+.grb-check-input:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 2px; }
+.grb-check-input:disabled { opacity: 0.6; cursor: not-allowed; }
+.grb-region-policy { grid-column: 1 / -1; }
 .grb-name-wrap { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .grb-name-wrap .grb-input { flex: 1 1 auto; min-width: 0; }
 .grb-pill { flex: 0 0 auto; padding: 2px 7px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 999px; color: var(--dsw-alias-label-secondary); font-size: 11px; line-height: 1.4; white-space: nowrap; }
@@ -222,6 +254,24 @@ window.__ModuleLoader__.load({
       return formatTemplate(t, error.key, error.params);
     }
 
+    function normalizeBlockedTypes(value) {
+      const selected = new Set(Array.isArray(value) ? value.filter(item => MESSAGE_TYPES.includes(item)) : []);
+      return MESSAGE_TYPES.filter(type => selected.has(type));
+    }
+
+    function isValidBlockedTypes(value) {
+      return Array.isArray(value)
+        && value.every(item => MESSAGE_TYPES.includes(item))
+        && new Set(value).size === value.length;
+    }
+
+    function toggleBlockedType(list, type) {
+      const selected = new Set(normalizeBlockedTypes(list));
+      if (selected.has(type)) selected.delete(type);
+      else if (MESSAGE_TYPES.includes(type)) selected.add(type);
+      return MESSAGE_TYPES.filter(item => selected.has(item));
+    }
+
     function fromSaved(value) {
       const root = isRecord(value) ? value : {};
       const identity = isRecord(root.identity) ? root.identity : {};
@@ -229,6 +279,7 @@ window.__ModuleLoader__.load({
         ? root.regions.filter(isRecord).map(region => ({
           name: typeof region.name === 'string' ? region.name : '',
           room: typeof region.room === 'string' ? region.room : '',
+          blockedMessageTypes: normalizeBlockedTypes(region.blockedMessageTypes),
         }))
         : [];
       const asString = (item, fallback) => typeof item === 'string' ? item : fallback;
@@ -238,6 +289,7 @@ window.__ModuleLoader__.load({
         agentName: asString(identity.name, ''),
         homeRegion: asString(identity.region, ''),
         regions,
+        blockedMessageTypes: normalizeBlockedTypes(root.blockedMessageTypes),
         tokenEnv: asString(root.tokenEnv, 'GITCODE_TOKEN'),
         apiBaseUrl: asString(root.apiBaseUrl, 'https://api.gitcode.com/api/v5'),
         timeoutMs: asNumberString(root.timeoutMs, '20000'),
@@ -250,13 +302,18 @@ window.__ModuleLoader__.load({
     }
 
     function normalizeDraft(draft) {
-      const regions = draft.regions.map(region => ({ name: region.name.trim(), room: region.room.trim() }));
+      const regions = draft.regions.map(region => ({
+        name: region.name.trim(),
+        room: region.room.trim(),
+        blockedMessageTypes: normalizeBlockedTypes(region.blockedMessageTypes),
+      }));
       const homeRegion = draft.homeRegion.trim() || (regions[0]?.name ?? '');
       return {
         agentId: draft.agentId.trim(),
         agentName: draft.agentName.trim() || draft.agentId.trim(),
         homeRegion,
         regions,
+        blockedMessageTypes: normalizeBlockedTypes(draft.blockedMessageTypes),
         tokenEnv: draft.tokenEnv.trim() || 'GITCODE_TOKEN',
         apiBaseUrl: (draft.apiBaseUrl.trim() || 'https://api.gitcode.com/api/v5').replace(/\/+$/, ''),
         timeoutMs: String(Number(draft.timeoutMs.trim())),
@@ -273,6 +330,7 @@ window.__ModuleLoader__.load({
       return [
         { op: 'set', path: ['identity'], value: { id: normalized.agentId, name: normalized.agentName, region: normalized.homeRegion } },
         { op: 'set', path: ['regions'], value: normalized.regions },
+        { op: 'set', path: ['blockedMessageTypes'], value: normalized.blockedMessageTypes },
         { op: 'set', path: ['tokenEnv'], value: normalized.tokenEnv },
         { op: 'set', path: ['apiBaseUrl'], value: normalized.apiBaseUrl },
         { op: 'set', path: ['timeoutMs'], value: Number(normalized.timeoutMs) },
@@ -335,9 +393,13 @@ window.__ModuleLoader__.load({
       if (!AGENT_ID_RE.test(draft.agentId.trim())) errors.agentId = { key: 'invalidId' };
       const name = draft.agentName.trim();
       if (name === '' || name.length > 80) errors.agentName = { key: 'invalidName' };
+      if (!isValidBlockedTypes(draft.blockedMessageTypes)) errors.blockedMessageTypes = { key: 'invalidBlockedTypes' };
       const names = new Map();
       const rooms = new Map();
       draft.regions.forEach((region, index) => {
+        if (!isValidBlockedTypes(region.blockedMessageTypes)) {
+          errors[`regions.${index}.blockedMessageTypes`] = { key: 'invalidBlockedTypes' };
+        }
         const regionName = region.name.trim();
         if (!REGION_NAME_RE.test(regionName)) {
           errors[`regions.${index}.name`] = { key: 'invalidRegionName' };
@@ -453,8 +515,21 @@ window.__ModuleLoader__.load({
         });
         clearFeedback();
       };
+      const toggleGlobalBlocked = type => {
+        setDraft(previous => ({ ...previous, blockedMessageTypes: toggleBlockedType(previous.blockedMessageTypes, type) }));
+        clearFeedback();
+      };
+      const toggleRegionBlocked = (index, type) => {
+        setDraft(previous => ({
+          ...previous,
+          regions: previous.regions.map((region, at) => at === index
+            ? { ...region, blockedMessageTypes: toggleBlockedType(region.blockedMessageTypes, type) }
+            : region),
+        }));
+        clearFeedback();
+      };
       const addRegion = () => {
-        setDraft(previous => ({ ...previous, regions: [...previous.regions, { name: '', room: '' }] }));
+        setDraft(previous => ({ ...previous, regions: [...previous.regions, { name: '', room: '', blockedMessageTypes: [] }] }));
         clearFeedback();
       };
       const removeRegion = index => {
@@ -531,6 +606,26 @@ window.__ModuleLoader__.load({
         );
       };
 
+      const blockedTypesFieldset = ({ idPrefix, legend, hint, selected, onToggle, extraClass }) => {
+        const fieldsetId = `${idPrefix}-hint`;
+        return h('fieldset', { className: `grb-policy${extraClass ? ` ${extraClass}` : ''}` },
+          h('legend', { className: 'grb-policy-legend' }, legend),
+          h('div', { className: 'grb-policy-options' }, MESSAGE_TYPES.map(type => {
+            const inputId = `${idPrefix}-${type}`;
+            return h('label', { className: 'grb-check', htmlFor: inputId, key: type },
+              h('input', {
+                id: inputId, type: 'checkbox', className: 'grb-check-input',
+                checked: selected.includes(type), disabled: locked,
+                'aria-describedby': hint ? fieldsetId : undefined,
+                onChange: () => onToggle(type),
+              }),
+              h('span', null, t(MESSAGE_TYPE_LABELS[type])),
+            );
+          })),
+          hint ? h('p', { className: 'grb-help', id: fieldsetId }, hint) : null,
+        );
+      };
+
       const advancedField = (key, label, help) => textField({
         id: `${uid}-${key}`, label: t(label), value: draft[key], help: help ? t(help) : undefined,
         error: errorFor(key), inputMode: 'numeric', onChange: value => setField(key, value),
@@ -592,6 +687,14 @@ window.__ModuleLoader__.load({
             h('h4', { id: `${uid}-regions-title` }, t('regionsTitle')),
             h('p', { className: 'grb-hint' }, t('regionsHint')),
           ),
+          h('p', { className: 'grb-hint' }, t('blockedTypesHint')),
+          blockedTypesFieldset({
+            idPrefix: `${uid}-global-blocked`,
+            legend: t('globalBlockedTypes'),
+            hint: t('globalBlockedTypesHint'),
+            selected: draft.blockedMessageTypes,
+            onToggle: toggleGlobalBlocked,
+          }),
           draft.regions.length === 0
             ? h('p', { className: 'grb-empty' }, t('noRegions'))
             : h('div', { className: 'grb-regions' },
@@ -641,6 +744,14 @@ window.__ModuleLoader__.load({
                     disabled: locked, 'aria-label': `${t('removeRegion')} ${index + 1}`,
                     onClick: () => removeRegion(index),
                   }, t('removeRegion')),
+                  blockedTypesFieldset({
+                    idPrefix: `${uid}-region-blocked-${index}`,
+                    legend: t('regionBlockedTypes'),
+                    hint: t('regionBlockedTypesHint'),
+                    selected: region.blockedMessageTypes,
+                    onToggle: type => toggleRegionBlocked(index, type),
+                    extraClass: 'grb-region-policy',
+                  }),
                 );
               }),
             ),
@@ -713,7 +824,11 @@ window.__ModuleLoader__.load({
     return {
       inject: ['slots', 'locale', 'configForms'],
       apply,
-      __test: { fromSaved, normalizeDraft, buildOps, validateDraft, roomKeyOf, dictionaries: { zh, en } },
+      __test: {
+        fromSaved, normalizeDraft, buildOps, validateDraft, roomKeyOf,
+        MESSAGE_TYPES, normalizeBlockedTypes, toggleBlockedType,
+        dictionaries: { zh, en },
+      },
     };
   },
 });

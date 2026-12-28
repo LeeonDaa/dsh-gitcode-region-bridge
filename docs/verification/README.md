@@ -1,10 +1,10 @@
 # Verification record
 
-Date: 2026-12-26 (Asia/Shanghai). Runtime: DSH `0.3.0-rc.5`, Windows Desktop.
+Initial verification: 2026-12-26 (Asia/Shanghai), DSH `0.3.0-rc.5`, Windows Desktop. Latest verified revision: plugin **1.2.0** on DSH `0.4.0-rc.1` (2026-12-28); see the last section.
 
 ## Automated tests
 
-`npm test` in `dsh-gitcode-region-bridge` passed **19/19** tests using Node `v24.15.0` and an in-process GitCode-compatible HTTP server. `npm run check` passed (including `client.js`, `lib/settings-schema.js`, `lib/fetch-transport.js`, and `lib/node-http-fetch.js`), all JSON files and the SVG parsed, and `npm pack --dry-run` listed the expected runtime/documentation files (tests excluded).
+For the initial 1.0.0 revision, `npm test` in `dsh-gitcode-region-bridge` passed **19/19** tests using Node `v24.15.0` and an in-process GitCode-compatible HTTP server. `npm run check` passed (including `client.js`, `lib/settings-schema.js`, `lib/fetch-transport.js`, and `lib/node-http-fetch.js`), all JSON files and the SVG parsed, and `npm pack --dry-run` listed the expected runtime/documentation files (tests excluded). The current suite is **23/23**, see the last section.
 
 Covered: config/room parsing; `gcchat:v1` + `dshRegion` round trip and ChatBridge-only fallback; two-agent cross-region directed and broadcast flow; join dedupe and region-local peer discovery; inferred reply routing; overlap dedupe; the `scanLimited` warning when the first window is full; multi-page incremental polling and pending queue drain; persistence of cursor, pending queue, peers, and routing index across restart; missing/incorrect token and missing room; argument/size/self-address errors; read retry on 429, no retry on ambiguous POST; no token value in errors; Schemastery Config exposes every field as volatile and resolves handles; live config edits (identity, regions, API URL, tuning) take effect in the running bridge without losing state; Client draft helpers, duplicate/invalid-field validation, settings operations, and complete zh/en dictionary coverage; TLS-chain trust-error detection, Node HTTPS fallback behavior, and the guarantee that generic network failures are not retried.
 
@@ -121,3 +121,25 @@ Live verification on DSH `0.4.0-rc.1`:
 5. Live save test via the page: changed display name to `蓝区·升级测试`, clicked Save → feedback `配置已保存，桥接将立即使用新值。`, Save/Discard disabled; live `region_directory` immediately reported `identity.name = "蓝区·升级测试"` without a plugin restart. Changed back to `蓝区`, saved, and confirmed live `region_directory` again reports `蓝区`; config/write path is intact on 0.4.
 
 Evidence: [DSH 0.4 plugin detail with v1.1.0](dsh-0.4-plugin-detail-zh.webp), [DSH 0.4 configuration page rendering](dsh-0.4-config-page-zh.webp). No real GitCode comment was posted during this upgrade check; the pinned Issue comment from the prior test remains untouched.
+
+## Outbound message-type policy (2026-12-28, plugin 1.2.0)
+
+Added as requested: global and per-region `blockedMessageTypes` for `text`, `file`, and `image` (default `[]`), shown as Text/File/Image checkboxes on the DSH configuration page.
+
+Implementation summary:
+
+- `lib/config.js` normalizes and validates the lists (canonical order, no duplicates, unknown types rejected); legacy configs without the field resolve to `[]`. `lib/settings-schema.js` exposes both fields as volatile schemas.
+- `lib/bridge.js` merges the global list with the target region's list and enforces the result for `region_send` (including replies resolved from `reply_to`) and text `region_join` announcements. The check runs after target resolution but **before token lookup or any network request**. A blocked type throws `MESSAGE_TYPE_BLOCKED`; an allowed `file`/`image` throws `MESSAGE_TYPE_UNSUPPORTED` because upload is not implemented in this version (it never pretends to send). `region_directory` now returns the global list and each region's merged `blockedMessageTypes` and `allowedMessageTypes`.
+- `index.js` adds the optional `region_send.message_type` argument (default `text`, enum `text`/`file`/`image`). `client.js` adds the checkboxes, bilingual help copy, draft normalization/validation, and save operations for both lists.
+
+Tests: `npm run check` passed; **23/23** tests passed. New coverage includes default allow, global/region merge, blocked rejection before credential lookup or network access, allowed-but-unsupported non-text types, enum rejection, blocked text join announcements, live config edits, and the client policy helpers.
+
+Live verification on DSH `0.4.0-rc.1` with the user's saved profile:
+
+1. The plugin bundle was disabled and re-enabled, recomposing it as **v1.2.0**; initially `region_directory` reported both `blue` and `yellow` with no blocked types and all three types allowed.
+2. The configuration page showed **所有区域禁止发送的类型** with Text/File/Image checkboxes and a **此区域禁止发送的类型** group on each region row. Only `yellow` had **文件** and **图片** checked; the global list and `blue` stayed empty.
+3. Clicking **保存更改** showed `配置已保存，桥接将立即使用新值。` and disabled Save/Discard. The profile patch then stored `yellow.blockedMessageTypes: [file, image]`, `blue.blockedMessageTypes: []`, and top-level `blockedMessageTypes: []`.
+4. Without a plugin restart, live `region_directory` returned `yellow.blockedMessageTypes: ["file","image"]`, `allowedMessageTypes: ["text"]`; `blue` remained `blockedMessageTypes: []`, `allowedMessageTypes: ["text","file","image"]`.
+5. Live calls `region_send {region:"yellow", message_type:"image", ...}` and `...: "file"` were both rejected with `Message type "image"/"file" is blocked for network region "yellow". Allowed outbound message types: text.`; `region_send {region:"blue", message_type:"image", ...}` was rejected with `Message type "image" is allowed by policy for network region "blue", but this version only supports sending text messages.` No comment was posted to either Issue room, and the earlier real test comment on `blue` #1 remains untouched. Text sends on `yellow` remain allowed (`text` is the default and was not used to post new noise during verification).
+
+Evidence: [Configuration page with yellow file/image blocked and saved feedback](message-type-policy-zh.webp).

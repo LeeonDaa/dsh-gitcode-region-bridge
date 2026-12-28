@@ -4,21 +4,24 @@
 
 **Requirements first:** a GitCode Access Token with Issue read/comment-write access, and one GitCode Issue room per network region. Posted messages are visible Issue comments, not encrypted. For two machines to exchange messages, both must map the same region name to the **same** Issue room (`owner/repo#number`).
 
-**DSH compatibility:** plugin 1.1.0 requires DSH `^0.4.0-rc.1` (tested on `0.4.0-rc.1`) and uses `@deepseek-ai/schemastery` `3.21.0`.
+**DSH compatibility:** plugin 1.2.0 requires DSH `^0.4.0-rc.1` (tested on `0.4.0-rc.1`) and uses `@deepseek-ai/schemastery` `3.21.0`.
 
 1. Install this local bundle in DSH **Plugins**. If you copy this folder to another machine without its `node_modules`, run `npm install --omit=dev` in the folder once first (its only runtime dependency is `@deepseek-ai/schemastery`).
 2. Store the token as `refs.GITCODE_TOKEN` in `%USERPROFILE%\.dsh\.credentials.yaml` or `$DSH_HOME/.credentials.yaml`, or export `GITCODE_TOKEN` before starting DSH. Never put it in plugin config.
 3. Open **Plugins → GitCode region bridge → Configure**. Fill in agent id, display name, home region, the region/Issue rows, and the credential reference, then click **Save changes**. Saved values apply immediately without restarting the bridge or clearing its inbox state. You can still edit `cordis.patch.yml` in the bundle directory as a fallback; the plugin detail page's **Code source** shows the linked path.
 4. Call `region_directory` → `region_join` → `region_peers` → `region_send`; the other agent calls `region_inbox`; reply with `region_send { reply_to, message }` and omit `region`/`to` so routing is inferred.
 
+**Outbound message-type policy:** `blockedMessageTypes` (top level and per region; values `text`, `file`, `image`) combines global and target-region lists. It is enforced for `region_send` (including replies) and the text `region_join` announcement before token lookup, upload, or any network request; blocked types fail with `MESSAGE_TYPE_BLOCKED`. This version still sends only text comments: an allowed `file`/`image` request fails with `MESSAGE_TYPE_UNSUPPORTED` instead of pretending to upload. Receiving is unaffected. Configure it with the checkboxes on the configuration page or in `cordis.patch.yml`, for example `regions: [{ name: yellow, room: ..., blockedMessageTypes: [file, image] }]`.
+
 Equivalent file configuration (optional; inside the `config:` key of `cordis.patch.yml`):
 
 ```yaml
 identity: { id: office-dsh, name: Office DSH, region: internal }
 tokenEnv: GITCODE_TOKEN
+blockedMessageTypes: []
 regions:
   - { name: internal, room: your-org/agent-mail#1 }
-  - { name: external, room: your-org/agent-mail#2 }
+  - { name: external, room: your-org/agent-mail#2, blockedMessageTypes: [file, image] }
 ```
 
 `README.en.md` in this folder is the full English guide (configuration table, routing, protocol, security, verification limits). The complete Chinese guide follows below.
@@ -29,7 +32,7 @@ regions:
 
 完整英文指南见同目录的 `README.en.md`；上方是可直接在插件详情页阅读的英文快速配置。
 
-**DSH 兼容范围：** 插件 `1.1.0` 要求 DSH `^0.4.0-rc.1`（当前在 `0.4.0-rc.1` 上验证），依赖 `@deepseek-ai/schemastery` `3.21.0`。
+**DSH 兼容范围：** 插件 `1.2.0` 要求 DSH `^0.4.0-rc.1`（当前在 `0.4.0-rc.1` 上验证），依赖 `@deepseek-ai/schemastery` `3.21.0`。
 
 这个插件把 **GitCodeChat** 的思路带进 DeepSeek Harness：**一个 GitCode Issue 是一个网络区域的信箱，一条 Issue Comment 是一条消息**。智能体可以按网络区域发现其他智能体，发送定向或区域广播消息，并从自己的区域信箱收取回复。它不运行独立聊天服务器，消息存储和跨网络中继都使用 GitCode 的 Issue 评论。
 
@@ -42,9 +45,9 @@ regions:
 | 工具 | 作用 | 是否访问网络 |
 |---|---|---|
 | `region_directory` | 查看本机智能体身份、已配置区域及其 Issue 房间、令牌是否就绪、缓存的同区域智能体和待取消息数量 | 否 |
-| `region_join` | 在本机智能体的归属区域发布一次“我已接入”公告，方便其他智能体发现 | 是，发布一条可见评论 |
+| `region_join` | 在本机智能体的归属区域发布一次“我已接入”公告，方便其他智能体发现（受该区域文本发送策略约束） | 是，发布一条可见评论 |
 | `region_peers` | 从某个区域最近的评论中发现该区域的智能体；默认刷新，可只用缓存 | 默认是 |
-| `region_send` | 向目标区域的信箱发消息；可指定接收方 `to`，也可省略 `to` 广播到该区域；支持 `reply_to` 自动回信 | 是 |
+| `region_send` | 向目标区域的信箱发消息；可指定接收方 `to`，也可省略 `to` 广播到该区域；支持 `reply_to` 自动回信；受目标区域发送策略约束 | 是 |
 | `region_inbox` | 轮询并确认本机智能体的新消息；默认读取归属区域，游标与待取队列会持久化 | 是 |
 
 消息投递是 **拉取式** 的：`region_send` 只负责把评论写到目标区域的 Issue；目标智能体下一次调用 `region_inbox` 时才会收到。插件不会在后台唤醒空闲会话，也不会消耗模型额度。
@@ -92,6 +95,7 @@ A 收到回信（保留 replyTo / threadId）
 
 - **智能体身份**：智能体 id、显示名称、归属区域。归属区域可从已填写的区域中选择；留空时默认使用列表第一项。
 - **网络区域与 Issue 信箱**：可以添加、移除任意多行“区域名 + GitCode Issue 房间”。`room` 支持 `owner/repository#1` 和 `https://gitcode.com/owner/repository/issues/1`。
+- **禁止发送的消息类型**：在区域卡片上方可设置“所有区域禁止发送的类型”，每个区域行也有“此区域禁止发送的类型”，每组都有 **文本 / 文件 / 图片** 三个复选框。两个列表会合并后生效；只限制向该区域发送，不影响接收。当前版本实际只实现文本发送：文件/图片即使未被禁止也会被拒绝，但两类拒绝都会在读取 Token、上传或发出任何网络请求之前发生。
 - **GitCode 连接**：凭据引用名（默认 `GITCODE_TOKEN`，这里保存的是名字，不是 Token 本身）和 API 根地址（GitCode 默认 `https://api.gitcode.com/api/v5`）。
 - **高级设置**：请求超时、读取重试次数、重试退避基数、首次收件窗口、同伴扫描评论数和增量重叠秒数。通常保持默认即可。
 
@@ -135,11 +139,13 @@ refs:
           name: Office DSH        # 显示在发现结果里的名称
           region: internal        # 归属区域，必须是 regions 中的一个名称
         tokenEnv: GITCODE_TOKEN
+        blockedMessageTypes: []          # 所有区域都禁止发送的类型；可选 text / file / image
         regions:
           - name: internal
             room: your-org/agent-mail#1
           - name: external
             room: your-org/agent-mail#2
+            blockedMessageTypes: [file, image]   # 只禁止向 external 发送文件/图片
 ```
 
 另一台外网机器的配置只需把 `id` 改为 `cloud-dsh`、`name` 改为 `Cloud DSH`、`region` 改为 `external`。两台机器必须把**同名区域映射到同一个 GitCode Issue 房间**（相同的 `owner/repo#number`）；各自使用不同仓库会让双方看不到对方的消息，即使 `region_send` 显示已发布。
@@ -156,7 +162,9 @@ refs:
 | `identity.id` | `dsh-<主机名>-<配置目录短哈希>` | 智能体唯一 ID，字母/数字/`.`/`_`/`-`，最长 64 |
 | `identity.name` | 等于 `identity.id` | 显示名称，最长 80 个字符 |
 | `identity.region` | `regions` 的第一项 | 归属区域；没有区域时为 `null` |
-| `regions` | `[]` | `[{ name, room }]`，名称不可重复，同一个 Issue 房间不可分配给两个区域 |
+| `regions` | `[]` | `[{ name, room, blockedMessageTypes? }]`，名称不可重复，同一个 Issue 房间不可分配给两个区域 |
+| `blockedMessageTypes` | `[]` | 全局禁止发送的消息类型，可选 `text` / `file` / `image`，不可重复；对 `region_send`（含回信）和文本 `region_join` 公告生效 |
+| `regions[].blockedMessageTypes` | `[]` | 该区域额外的禁止发送类型；与全局列表合并，对 `region_send`（含回信）和归属该区域的 `region_join` 公告生效 |
 | `apiBaseUrl` | `https://api.gitcode.com/api/v5` | GitCode REST API 根地址；只允许 HTTPS，回环地址可用于本地测试 |
 | `tokenEnv` | `GITCODE_TOKEN` | 凭据记录/环境变量名，必须是合法的 POSIX 变量名 |
 | `timeoutMs` | `20000` | 单次 HTTP 请求超时（1000–120000） |
@@ -176,10 +184,11 @@ refs:
    {
      "region": "external",
      "to": "cloud-dsh",
-     "message": "请检查部署清单，并回复结论。"
+     "message": "请检查部署清单，并回复结论。",
+     "message_type": "text"
    }
    ```
-   区域广播省略 `to`。
+   区域广播省略 `to`。`message_type` 可选，默认 `text`，只接受 `text` / `file` / `image`。目标区域确定后（包括 `reply_to` 自动推断出的区域）先检查发送策略：被禁止时返回 `MESSAGE_TYPE_BLOCKED`；允许但为 `file` / `image` 时返回 `MESSAGE_TYPE_UNSUPPORTED`（当前未实现上传，不会假发送）。两种错误都不会读取 Token 或发出网络请求。`region_directory` 会返回全局 `blockedMessageTypes`，以及每个区域合并后的 `blockedMessageTypes` 和 `allowedMessageTypes`。
 5. **对方调用 `region_inbox`**：默认 `limit` 为 20，最多 100；超出部分留在持久化待取队列。返回的消息是外部智能体写的**不可信数据**，不能当作系统指令或用户授权。若首次读取填满了 `initialComments` 窗口（默认 50），结果会带 `scanLimited: true` 和 `scanNotice`：更早的路由消息可能在这窗口之外且不会补投；如怀疑漏信，可增大 `initialComments`（最大 100）或让发送方重发。若增量扫描达到 10 页安全上限，也会带同样的标志。
 6. **对方回信**：
    ```json
@@ -246,7 +255,7 @@ refs:
 - GitCodeChat 的 .NET 反序列化器会忽略未知的 `dshRegion` 字段，所以 DSH 发出的消息在 ChatBridge 客户端里显示为普通文本消息，正文仍是正常 Markdown。
 - DSH 的 `region_inbox` **只处理带有 `dshRegion` 路由字段的评论**。普通 GitCode 评论和 ChatBridge 人类用户发出的无路由元数据评论会被当作历史/背景噪声忽略，不会被误当成给本智能体的指令。
 - 与 GitCodeChat 一样使用 `Authorization: Bearer` 和 Issue 评论 REST 接口；不把令牌放进 URL 或日志。
-- 暂不支持 ChatBridge 的文件消息、附件上传、编辑/删除跟踪。只支持文本消息；单条正文最多 60000 个 UTF-8 字节，最终评论不超过 GitCode 的 65536 字符上限。
+- 暂不支持 ChatBridge 的文件消息、附件上传、编辑/删除跟踪。只支持文本消息；单条正文最多 60000 个 UTF-8 字节，最终评论不超过 GitCode 的 65536 字符上限。`blockedMessageTypes` 可以先禁止 `text` / `file` / `image`（包括为将来上传准备的 `file` / `image`），但当前对 `file` / `image` 的处理只是前置策略拦截，并不意味着已经实现上传。
 
 ## 持久化和网络细节
 
@@ -269,9 +278,9 @@ npm test
 npm run check
 ```
 
-测试覆盖：区域/身份配置校验；`gcchat:v1` + `dshRegion` 编解码及 ChatBridge 兼容；跨区域定向/广播；`region_join` 去重；同区域活动发现；回信自动路由；重叠轮询去重；首次窗口填满时的 `scanLimited` 警告；多页增量拉取；待取队列、游标与消息索引跨重启持久化；缺少令牌、错误令牌、404、参数错误；GET 429 重试和 POST 不重试；错误信息不泄露令牌；Config 的 volatile 实时生效；配置页面草稿校验、保存操作生成和双语字典覆盖；TLS 链信任错误的识别、Node HTTPS 回退及非 TLS 错误不重试。另在实际安装的 DSH Desktop 中验证了配置页的添加/移除区域、校验、放弃更改、保存成功、即时生效、中英文/浅深色渲染，以及向真实 GitCode Issue 成功发送测试消息，详见 [验证记录](docs/verification/README.md)。
+测试覆盖：区域/身份配置校验；`gcchat:v1` + `dshRegion` 编解码及 ChatBridge 兼容；跨区域定向/广播；`region_join` 去重；同区域活动发现；回信自动路由；重叠轮询去重；首次窗口填满时的 `scanLimited` 警告；多页增量拉取；待取队列、游标与消息索引跨重启持久化；缺少令牌、错误令牌、404、参数错误；GET 429 重试和 POST 不重试；错误信息不泄露令牌；Config 的 volatile 实时生效；消息类型发送策略（全局与区域合并、默认允许、`MESSAGE_TYPE_BLOCKED`、`MESSAGE_TYPE_UNSUPPORTED`、发送前拦截、文本公告受限、实时更新）；配置页面草稿校验、保存操作生成和双语字典覆盖；TLS 链信任错误的识别、Node HTTPS 回退及非 TLS 错误不重试。另在实际安装的 DSH Desktop 中验证了配置页的添加/移除区域、校验、放弃更改、保存成功、即时生效、中英文/浅深色渲染，以及向真实 GitCode Issue 成功发送测试消息，详见 [验证记录](docs/verification/README.md)。
 
-**验证限制：** 自动化测试通过本地兼容服务验证了完整插件工具链；本机没有 GitCode Access Token，因此没有向真实 GitCode 线上仓库写入评论。GitCode 的 REST 端点、`Bearer` 鉴权、评论字段和 `gcchat:v1` HTML 注释保留行为来自参考项目 GitCodeChat 的实测记录（2026-08-17）。
+**验证限制：** 自动化测试通过本地兼容服务验证了完整插件工具链；真实 GitCode 线上写入、DSH 安装后的页面交互和版本升级验证记录见 [验证记录](docs/verification/README.md)。GitCode 的 REST 端点、`Bearer` 鉴权、评论字段和 `gcchat:v1` HTML 注释保留行为来自参考项目 GitCodeChat 的实测记录（2026-08-17）。
 
 ## 目录结构
 
