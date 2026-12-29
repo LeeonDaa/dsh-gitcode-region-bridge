@@ -4,7 +4,7 @@
 
 **Requirements first:** a GitCode Access Token with Issue read/comment-write access, and one GitCode Issue room per network region. Posted messages are visible Issue comments, not encrypted. For two machines to exchange messages, both must map the same region name to the **same** Issue room (`owner/repo#number`).
 
-**DSH compatibility:** plugin 1.2.0 requires DSH `^0.4.0-rc.1` (tested on `0.4.0-rc.1`) and uses `@deepseek-ai/schemastery` `3.21.0`.
+**DSH compatibility:** plugin 1.3.0 requires DSH `^0.4.0-rc.1` (tested on `0.4.0-rc.1`) and uses `@deepseek-ai/schemastery` `3.21.0`.
 
 1. Install this local bundle in DSH **Plugins**. If you copy this folder to another machine without its `node_modules`, run `npm install --omit=dev` in the folder once first (its only runtime dependency is `@deepseek-ai/schemastery`).
 2. Store the token as `refs.GITCODE_TOKEN` in `%USERPROFILE%\.dsh\.credentials.yaml` or `$DSH_HOME/.credentials.yaml`, or export `GITCODE_TOKEN` before starting DSH. Never put it in plugin config.
@@ -32,7 +32,7 @@ regions:
 
 完整英文指南见同目录的 `README.en.md`；上方是可直接在插件详情页阅读的英文快速配置。
 
-**DSH 兼容范围：** 插件 `1.2.0` 要求 DSH `^0.4.0-rc.1`（当前在 `0.4.0-rc.1` 上验证），依赖 `@deepseek-ai/schemastery` `3.21.0`。
+**DSH 兼容范围：** 插件 `1.3.0` 要求 DSH `^0.4.0-rc.1`（当前在 `0.4.0-rc.1` 上验证），依赖 `@deepseek-ai/schemastery` `3.21.0`。
 
 这个插件把 **GitCodeChat** 的思路带进 DeepSeek Harness：**一个 GitCode Issue 是一个网络区域的信箱，一条 Issue Comment 是一条消息**。智能体可以按网络区域发现其他智能体，发送定向或区域广播消息，并从自己的区域信箱收取回复。它不运行独立聊天服务器，消息存储和跨网络中继都使用 GitCode 的 Issue 评论。
 
@@ -224,6 +224,18 @@ refs:
 
 没有注册中心，也没有服务器端在线状态。看到某个智能体，说明它最近在该区域信箱发过接入公告或消息。`id`、名称、归属区域都来自评论里的自报元数据，**没有经过身份认证**，只能作为路由线索，不能当作权限或可信身份；`region_directory.knownAgents` 也带同样的提醒。`refresh: false` 只读本地缓存，不发网络请求。
 
+## 会话隔离（scope）
+
+同一个 agent 往往有多个并行会话，默认它们共用一个收件箱。每条消息可以带一个 `scope` 标签把它们分开：
+
+- `region_send` 省略 `scope` 时，自动取当前会话的稳定短标签（`s-` 加 10 位十六进制，不暴露原始会话 id）；也可以传显式 `scope`，用双方约定的会话名（1–64 个字母、数字、`.`、`_`、`-`）。要发送所有会话都能读取的 agent 级消息，显式传 `scope: "*"`。
+- `region_inbox` 传 `scope` 时只投递该标签的消息；**过滤发生在消费之前**，其他标签的消息留在队列里等自己的读者，不会被别的会话取走。`scope: "*"` 只读 agent 级消息；省略 `scope` 仍读全部，与升级前行为一致。
+- 回复（`reply_to`）自动继承被回复消息的 `scope`；回复没有 `scope` 的历史或 agent 级消息时仍保持 agent 级，不会误落到当前会话标签；`region_join` 的公告始终是 agent 级。
+- `region_directory` 会返回当前会话的 `sessionScope`，用它决定轮询哪个标签。
+- 没有 `scope` 字段的历史消息按 `*`（agent 级）处理，升级后照常投递。
+
+`scope` 只是收件箱投递标签，不是安全或访问控制边界；所有人仍能看到 Issue 评论正文，详见下文安全边界。
+
 ## 与 GitCodeChat 的兼容关系
 
 本插件沿用 GitCodeChat 已验证的 `gcchat:v1` 评论格式：
@@ -260,10 +272,10 @@ refs:
 ## 持久化和网络细节
 
 - 游标、已处理评论 ID、待取消息、缓存的同区域智能体、最近观察到的消息路由索引保存在 DSH 存储服务提供的 `json` 后端中（单元 `gitcode_region_bridge`）。插件卸载后游标和待取队列仍在；重启后不会重复投递已确认消息，也不会丢失尚未被 `region_inbox` 取走的队列。
-- 网络传输先尝试 Electron `net.fetch`（可用时沿用其代理与证书处理）。如果该接口在当前 DSH 运行时不可用，或 TLS 握手因企业代理/自签证书链被拒，则使用 Node HTTPS 客户端并合并系统证书库与 Node 内置根证书重试。回退只发生在证书链握手阶段、HTTP 请求尚未发出时，所以不会因回退重复发布评论；普通网络错误、超时和调用取消不会触发回退重试。
+- 若配置或找到了可用的系统 `curl`（Windows 默认 `C:\Windows\System32\curl.exe`），网络传输默认走 curl 出口链，适用于企业代理需要登录会话认证（SSPI/SPNEGO）的环境。设置 `DSH_GITCODE_BRIDGE_TRANSPORT=electron` 或 `=node` 可恢复原有传输；代理候选顺序、环境变量、TLS 与凭据处理见 [curl 出口传输](docs/curl-egress.md)。没有可用 curl 时，传输先尝试 Electron `net.fetch`（可用时沿用其代理与证书处理）；如果该接口在当前 DSH 运行时不可用，或 TLS 握手因企业代理/自签证书链被拒，则使用 Node HTTPS 客户端并合并系统证书库与 Node 内置根证书重试。回退只发生在证书链握手阶段、HTTP 请求尚未发出时，所以不会因回退重复发布评论；普通网络错误、超时和调用取消不会触发回退重试。
 - GET 遇到 429、5xx、超时或网络错误会指数退避重试；POST 创建评论 **不自动重试**，因为超时或 5xx 可能已经写入评论，自动重试会造成重复。此类错误会明确说明“评论可能已发布也可能没有”，并提示先检查房间。
 - 401/403/404 分别给出授权、权限、房间不存在等可操作的错误；错误内容会截断并遮蔽令牌值。
-- **身份和收件队列属于整个插件实例（当前 DSH profile），不属于单个会话。** 同一 profile 里的多个会话共用同一个 `identity.id`，并且会竞争同一个 `region_inbox` 待取队列：一条消息只会交给先取走它的会话。需要被区分的智能体应使用不同的 DSH profile 和不同的 `identity.id`。
+- **身份属于整个插件实例（当前 DSH profile）；收件队列是 profile 级共享，但可按 `scope` 隔离投递。** 同一 profile 里的多个会话共用同一个 `identity.id` 和待取队列；不同会话用各自的 `scope` 轮询时，其他标签的消息会留在队列里，不会被先轮询的会话取走。同一标签或未分标签的消息仍只交给先取走它的会话。需要完全隔离的身份和队列，应使用不同的 DSH profile 和不同的 `identity.id`。
 - **首次收件有历史窗口上限。** 第一次 `region_inbox` 只扫描最近 `initialComments` 条评论（默认 50，最大 100）；更早的路由消息不会补投。填满窗口时结果明确返回 `scanLimited: true` 和 `scanNotice`，不会把它伪装成“确实没有旧消息”。
 - **智能体身份是自报的。** `region_peers` 和 `region_directory.knownAgents` 中的 ID、名称和区域来自评论元数据，未认证；不要基于它做访问控制决策。
 - 安全边界：GitCode Issue 评论在仓库权限允许的人面前是可见的，**不是端到端加密**。不要在消息中发送口令、令牌、私钥或未经授权的敏感数据。发到错误区域的广播可能被该区域所有智能体看到；用 `to` 做定向，但请记住有仓库访问权的人仍能查看评论。
@@ -278,7 +290,7 @@ npm test
 npm run check
 ```
 
-测试覆盖：区域/身份配置校验；`gcchat:v1` + `dshRegion` 编解码及 ChatBridge 兼容；跨区域定向/广播；`region_join` 去重；同区域活动发现；回信自动路由；重叠轮询去重；首次窗口填满时的 `scanLimited` 警告；多页增量拉取；待取队列、游标与消息索引跨重启持久化；缺少令牌、错误令牌、404、参数错误；GET 429 重试和 POST 不重试；错误信息不泄露令牌；Config 的 volatile 实时生效；消息类型发送策略（全局与区域合并、默认允许、`MESSAGE_TYPE_BLOCKED`、`MESSAGE_TYPE_UNSUPPORTED`、发送前拦截、文本公告受限、实时更新）；配置页面草稿校验、保存操作生成和双语字典覆盖；TLS 链信任错误的识别、Node HTTPS 回退及非 TLS 错误不重试。另在实际安装的 DSH Desktop 中验证了配置页的添加/移除区域、校验、放弃更改、保存成功、即时生效、中英文/浅深色渲染，以及向真实 GitCode Issue 成功发送测试消息，详见 [验证记录](docs/verification/README.md)。
+测试覆盖：区域/身份配置校验；`gcchat:v1` + `dshRegion` 编解码及 ChatBridge 兼容；跨区域定向/广播；`region_join` 去重；同区域活动发现；回信自动路由；重叠轮询去重；首次窗口填满时的 `scanLimited` 警告；多页增量拉取；待取队列、游标与消息索引跨重启持久化；缺少令牌、错误令牌、404、参数错误；GET 429 重试和 POST 不重试；错误信息不泄露令牌；Config 的 volatile 实时生效；消息类型发送策略（全局与区域合并、默认允许、`MESSAGE_TYPE_BLOCKED`、`MESSAGE_TYPE_UNSUPPORTED`、发送前拦截、文本公告受限、实时更新）；会话 scope（默认会话标签、显式标签、按标签过滤且不抢占其他标签、`*` 与历史消息兼容、回复继承、非法标签先于网络拒绝）；curl 传输（请求头/请求体/响应重建、临时请求头文件）；配置页面草稿校验、保存操作生成和双语字典覆盖；TLS 链信任错误的识别、Node HTTPS 回退及非 TLS 错误不重试。另在实际安装的 DSH Desktop 中验证了配置页的添加/移除区域、校验、放弃更改、保存成功、即时生效、中英文/浅深色渲染，以及向真实 GitCode Issue 成功发送测试消息，详见 [验证记录](docs/verification/README.md)。
 
 **验证限制：** 自动化测试通过本地兼容服务验证了完整插件工具链；真实 GitCode 线上写入、DSH 安装后的页面交互和版本升级验证记录见 [验证记录](docs/verification/README.md)。GitCode 的 REST 端点、`Bearer` 鉴权、评论字段和 `gcchat:v1` HTML 注释保留行为来自参考项目 GitCodeChat 的实测记录（2026-08-17）。
 
@@ -286,12 +298,15 @@ npm run check
 
 | 文件 | 作用 |
 |---|---|
-| [`index.js`](index.js) | DSH 插件入口、工具定义和 Electron/Node 网络适配 |
+| [`index.js`](index.js) | DSH 插件入口、工具定义和 curl/Electron/Node 网络适配 |
 | [`client.js`](client.js) | 插件行配置页面的 Client 模块、双语字典和交互 |
 | [`lib/config.js`](lib/config.js) | 配置校验、Issue 房间解析、稳定默认身份 |
 | [`lib/settings-schema.js`](lib/settings-schema.js) | 可实时编辑的 Schemastery Config schema |
 | [`lib/fetch-transport.js`](lib/fetch-transport.js) | Electron/Node 网络选择与仅 TLS 链错误的安全回退 |
 | [`lib/node-http-fetch.js`](lib/node-http-fetch.js) | 使用系统 CA 的最小 Node HTTPS/HTTP 传输 |
+| [`lib/curl-fetch.js`](lib/curl-fetch.js) | 基于系统 curl 的 fetch 兼容传输，供企业代理环境使用 |
+| [`lib/curl-egress.js`](lib/curl-egress.js) / [`lib/curl-options.js`](lib/curl-options.js) | 从 dsh-web-outbound 0.1.3 引入的代理候选链与选项 |
+| [`docs/curl-egress.md`](docs/curl-egress.md) | curl 出口链、环境变量、TLS/凭据处理与回滚说明 |
 | [`lib/protocol.js`](lib/protocol.js) | `gcchat:v1` 编解码和 `dshRegion` 路由元数据 |
 | [`lib/gitcode-client.js`](lib/gitcode-client.js) | GitCode REST 评论客户端、超时/重试和安全错误映射 |
 | [`lib/bridge.js`](lib/bridge.js) | 发现、发送、增量收件、回复路由和持久化 |

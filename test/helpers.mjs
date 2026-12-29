@@ -242,6 +242,7 @@ export async function createAgent({
   region,
   regions,
   token = 'test-token',
+  sessionId = 'test-session',
   storage = createMemoryStorage(),
   tokenEnv = 'REGION_BRIDGE_TEST_TOKEN',
   config = {},
@@ -279,7 +280,8 @@ export async function createAgent({
       const tool = context.tools.get(toolName);
       assert.ok(tool, `tool ${toolName} is registered`);
       const signal = new AbortController().signal;
-      const value = await tool.execute(args, { signal, agent: { id: 'test-session' } });
+      const identity = { id: sessionId, session: { id: sessionId } };
+      const value = await tool.execute(args, { signal, agent: identity });
       const rendered = tool.output.render(args, value);
       assert.equal(rendered.length, 1);
       assert.equal(rendered[0].type, 'text');

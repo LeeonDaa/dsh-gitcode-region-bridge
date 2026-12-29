@@ -587,3 +587,166 @@ test('global blocked types merge with region policy and also stop text join anno
     }
   });
 });
+
+test('a scoped inbox acknowledges one conversation and leaves other scopes queued', async () => {
+  await withServer(async server => {
+    const sender = await createAgent({
+      server, id: 'agent-scope-sender', region: 'internal', regions: REGIONS, sessionId: 'session-a',
+    });
+    const receiver = await createAgent({
+      server, id: 'agent-scope-receiver', region: 'external', regions: REGIONS, sessionId: 'session-b',
+    });
+    try {
+      const sentA = await sender.call('region_send', { region: 'external', message: 'for conversation A', scope: 'conv-a' });
+      await sender.call('region_send', { region: 'external', message: 'for conversation B', scope: 'conv-b' });
+      assert.equal(sentA.value.scope, 'conv-a');
+      assert.equal(sentA.value.status, 'posted');
+
+      const onlyA = await receiver.call('region_inbox', { scope: 'conv-a' });
+      assert.equal(onlyA.value.scanned, 2);
+      assert.equal(onlyA.value.delivered, 1);
+      assert.equal(onlyA.value.pending, 1);
+      assert.equal(onlyA.value.messages[0].body, 'for conversation A');
+      assert.equal(onlyA.value.messages[0].scope, 'conv-a');
+
+      const onlyB = await receiver.call('region_inbox', { scope: 'conv-b' });
+      assert.equal(onlyB.value.delivered, 1);
+      assert.equal(onlyB.value.messages[0].body, 'for conversation B');
+
+      const drained = await receiver.call('region_inbox');
+      assert.equal(drained.value.delivered, 0);
+    } finally {
+      await sender.dispose();
+      await receiver.dispose();
+    }
+  });
+});
+
+test('a message defaults to the sending Session label and a reply inherits it', async () => {
+  await withServer(async server => {
+    const sender = await createAgent({
+      server, id: 'agent-session-a', region: 'internal', regions: REGIONS, sessionId: 'session-a',
+    });
+    const receiver = await createAgent({
+      server, id: 'agent-session-b', region: 'external', regions: REGIONS, sessionId: 'session-b',
+    });
+    try {
+      const senderDirectory = await sender.call('region_directory');
+      const receiverDirectory = await receiver.call('region_directory');
+      assert.match(senderDirectory.value.sessionScope, /^s-[0-9a-f]{10}$/);
+      assert.notEqual(senderDirectory.value.sessionScope, receiverDirectory.value.sessionScope);
+
+      const sent = await sender.call('region_send', { region: 'external', message: 'default scoped' });
+      assert.equal(sent.value.scope, senderDirectory.value.sessionScope);
+
+      const inbox = await receiver.call('region_inbox', { scope: sent.value.scope });
+      assert.equal(inbox.value.delivered, 1);
+      assert.equal(inbox.value.messages[0].scope, senderDirectory.value.sessionScope);
+
+      const reply = await receiver.call('region_send', { reply_to: inbox.value.messages[0].id, message: 'reply keeps the label' });
+      assert.equal(reply.value.scope, senderDirectory.value.sessionScope, 'a reply inherits the scope it answers');
+      assert.notEqual(reply.value.scope, receiverDirectory.value.sessionScope);
+    } finally {
+      await sender.dispose();
+      await receiver.dispose();
+    }
+  });
+});
+
+test('scope "*" sends agent-wide and a reply to an explicit agent-wide message stays agent-wide', async () => {
+  await withServer(async server => {
+    const sender = await createAgent({
+      server, id: 'agent-wide-a', region: 'internal', regions: REGIONS, sessionId: 'session-wide-a',
+    });
+    const receiver = await createAgent({
+      server, id: 'agent-wide-b', region: 'external', regions: REGIONS, sessionId: 'session-wide-b',
+    });
+    try {
+      const sent = await sender.call('region_send', { region: 'external', message: 'agent-wide explicit', scope: '*' });
+      assert.equal(sent.value.status, 'posted');
+      assert.equal(sent.value.scope, '*');
+      assert.equal('scope' in parseBridgeComment(server.comments.get('team/mail#2')[0].body).bridge, false);
+
+      const received = await receiver.call('region_inbox', { scope: '*' });
+      assert.equal(received.value.delivered, 1);
+      assert.equal('scope' in received.value.messages[0], false);
+
+      const reply = await receiver.call('region_send', {
+        reply_to: received.value.messages[0].id,
+        message: 'reply to agent-wide',
+      });
+      assert.equal(reply.value.scope, '*');
+      assert.equal('scope' in parseBridgeComment(server.comments.get('team/mail#1')[0].body).bridge, false);
+
+      const back = await sender.call('region_inbox', { scope: '*' });
+      assert.equal(back.value.delivered, 1);
+      assert.equal(back.value.messages[0].body, 'reply to agent-wide');
+    } finally {
+      await sender.dispose();
+      await receiver.dispose();
+    }
+  });
+});
+
+test('a reply to a legacy message without a scope stays agent-wide', async () => {
+  await withServer(async server => {
+    const sender = await createAgent({
+      server, id: 'agent-legacy-a', region: 'internal', regions: REGIONS, sessionId: 'session-legacy-a',
+    });
+    const receiver = await createAgent({
+      server, id: 'agent-legacy-b', region: 'external', regions: REGIONS, sessionId: 'session-legacy-b',
+    });
+    try {
+      const legacy = encodeBridgeMessage({
+        identity: { id: 'agent-legacy-a', name: 'Legacy A', region: 'internal' },
+        targetRegion: 'external',
+        to: 'agent-legacy-b',
+        body: 'legacy message without scope',
+        id: 'legacy-message-id',
+      });
+      assert.equal('scope' in parseBridgeComment(legacy.raw).bridge, false);
+      server.addComment('team/mail#2', legacy.raw);
+
+      const received = await receiver.call('region_inbox', { scope: '*' });
+      assert.equal(received.value.delivered, 1);
+      assert.equal(received.value.messages[0].body, 'legacy message without scope');
+      assert.equal('scope' in received.value.messages[0], false);
+
+      const reply = await receiver.call('region_send', {
+        reply_to: 'legacy-message-id',
+        message: 'legacy reply remains agent-wide',
+      });
+      assert.equal(reply.value.scope, '*', 'a reply must not invent a Session label for a scope-less original');
+      assert.equal('scope' in parseBridgeComment(server.comments.get('team/mail#1')[0].body).bridge, false);
+
+      const back = await sender.call('region_inbox', { scope: '*' });
+      assert.equal(back.value.delivered, 1);
+      assert.equal(back.value.messages[0].body, 'legacy reply remains agent-wide');
+    } finally {
+      await sender.dispose();
+      await receiver.dispose();
+    }
+  });
+});
+
+test('invalid scope labels are rejected before any network request', async () => {
+  await withServer(async server => {
+    const agent = await createAgent({ server, id: 'agent-scope-validation', region: 'internal', regions: REGIONS });
+    try {
+      const requestsBefore = server.requests.length;
+      for (const call of [
+        () => agent.call('region_inbox', { scope: 'bad scope!' }),
+        () => agent.call('region_send', { region: 'external', message: 'bad scope', scope: 'bad scope!' }),
+      ]) {
+        await assert.rejects(call(), error => {
+          assert.equal(error.code, 'INVALID_SCOPE');
+          assert.match(error.message, /must be "\*" or 1-64 characters/);
+          return true;
+        });
+      }
+      assert.equal(server.requests.length, requestsBefore, 'scope validation happens before token lookup or network access');
+    } finally {
+      await agent.dispose();
+    }
+  });
+});
