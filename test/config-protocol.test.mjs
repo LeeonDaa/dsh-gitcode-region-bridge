@@ -176,3 +176,33 @@ test('Config schema exposes every settings field as live-volatile and resolveCon
   assert.throws(() => Config({ blockedMessageTypes: ['video'] }));
   assert.throws(() => Config({ regions: [{ name: 'yellow', room: 'team/mail#2', blockedMessageTypes: ['video'] }] }));
 });
+
+test('bridge protocol carries a conversation scope, rejects a malformed one, and ignores one on the wire', () => {
+  const identity = { id: 'agent-a', name: 'Agent A', region: 'internal' };
+  const scoped = encodeBridgeMessage({
+    identity,
+    targetRegion: 'external',
+    to: 'agent-b',
+    body: 'hello',
+    scope: 'conv-1',
+    id: 'fixed-id',
+  });
+  assert.equal(parseBridgeComment(scoped.raw).bridge.scope, 'conv-1');
+
+  const agentWide = encodeBridgeMessage({ identity, targetRegion: 'external', body: 'hello', scope: '*', id: 'fixed-id' });
+  assert.equal('scope' in parseBridgeComment(agentWide.raw).bridge, false);
+  assert.equal('scope' in parseBridgeComment(encodeBridgeMessage({ identity, targetRegion: 'external', body: 'hello' }).raw).bridge, false);
+
+  assert.throws(
+    () => encodeBridgeMessage({ identity, targetRegion: 'external', body: 'hello', scope: 'bad scope!' }),
+    TypeError,
+  );
+
+  const forged = encodeBridgeMessage({ identity, targetRegion: 'external', body: 'hello' });
+  const metadata = JSON.parse(Buffer.from(forged.raw.slice('<!-- gcchat:v1 '.length, forged.raw.indexOf(' -->')), 'base64url').toString('utf8'));
+  metadata.dshRegion.scope = 'bad scope!';
+  const raw = `<!-- gcchat:v1 ${Buffer.from(JSON.stringify(metadata), 'utf8').toString('base64url')} -->\n\nhello`;
+  const parsed = parseBridgeComment(raw);
+  assert.equal(parsed.bridge !== null, true);
+  assert.equal('scope' in parsed.bridge, false, 'an unparseable inbound scope is ignored, not fatal');
+});

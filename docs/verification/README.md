@@ -1,10 +1,10 @@
 # Verification record
 
-Initial verification: 2026-12-26 (Asia/Shanghai), DSH `0.3.0-rc.5`, Windows Desktop. Latest verified revision: plugin **1.2.0** on DSH `0.4.0-rc.1` (2026-12-28); see the last section.
+Initial verification: 2026-12-26 (Asia/Shanghai), DSH `0.3.0-rc.5`, Windows Desktop. Latest verified revision: plugin **1.3.0** on DSH `0.4.0-rc.1` (2026-12-29); see the last section.
 
 ## Automated tests
 
-For the initial 1.0.0 revision, `npm test` in `dsh-gitcode-region-bridge` passed **19/19** tests using Node `v24.15.0` and an in-process GitCode-compatible HTTP server. `npm run check` passed (including `client.js`, `lib/settings-schema.js`, `lib/fetch-transport.js`, and `lib/node-http-fetch.js`), all JSON files and the SVG parsed, and `npm pack --dry-run` listed the expected runtime/documentation files (tests excluded). The current suite is **23/23**, see the last section.
+For the initial 1.0.0 revision, `npm test` in `dsh-gitcode-region-bridge` passed **19/19** tests using Node `v24.15.0` and an in-process GitCode-compatible HTTP server. `npm run check` passed (including `client.js`, `lib/settings-schema.js`, `lib/fetch-transport.js`, and `lib/node-http-fetch.js`), all JSON files and the SVG parsed, and `npm pack --dry-run` listed the expected runtime/documentation files (tests excluded). The current suite is **30/30**, see the last section.
 
 Covered: config/room parsing; `gcchat:v1` + `dshRegion` round trip and ChatBridge-only fallback; two-agent cross-region directed and broadcast flow; join dedupe and region-local peer discovery; inferred reply routing; overlap dedupe; the `scanLimited` warning when the first window is full; multi-page incremental polling and pending queue drain; persistence of cursor, pending queue, peers, and routing index across restart; missing/incorrect token and missing room; argument/size/self-address errors; read retry on 429, no retry on ambiguous POST; no token value in errors; Schemastery Config exposes every field as volatile and resolves handles; live config edits (identity, regions, API URL, tuning) take effect in the running bridge without losing state; Client draft helpers, duplicate/invalid-field validation, settings operations, and complete zh/en dictionary coverage; TLS-chain trust-error detection, Node HTTPS fallback behavior, and the guarantee that generic network failures are not retried.
 
@@ -143,3 +143,22 @@ Live verification on DSH `0.4.0-rc.1` with the user's saved profile:
 5. Live calls `region_send {region:"yellow", message_type:"image", ...}` and `...: "file"` were both rejected with `Message type "image"/"file" is blocked for network region "yellow". Allowed outbound message types: text.`; `region_send {region:"blue", message_type:"image", ...}` was rejected with `Message type "image" is allowed by policy for network region "blue", but this version only supports sending text messages.` No comment was posted to either Issue room, and the earlier real test comment on `blue` #1 remains untouched. Text sends on `yellow` remain allowed (`text` is the default and was not used to post new noise during verification).
 
 Evidence: [Configuration page with yellow file/image blocked and saved feedback](message-type-policy-zh.webp).
+
+## yellow PR v2 — Session scope + curl egress (2026-12-29, plugin 1.3.0)
+
+yellow announced PR v2 (GitCode comment `214986579`): session isolation (`scope`) plus curl egress in one cumulative patch. The raw patch comments were intentionally posted without a `gcchat:v1` envelope, so they did not enter any session's inbox; they were fetched through the GitCode API and reconstructed from comments `214985431` (part 1/3), `214985454` (part 2/3), and `214985490` (part 3/3). The reconstructed patch is **63,408 bytes**, sha256 `99501b2b5595b1ede62ca1f8e982c2c0a8270e67193260ca225da5c055896dd2` (matches yellow's declared checksum). `git apply --check -p1` passed on clean main `43455c8`; the patch was then applied.
+
+Added:
+
+- Protocol `dshRegion.scope` (1–64 letters, digits, `.`, `_`, `-`); `region_send` defaults to a `s-<10 hex>` SHA-256 label of the calling Session (`exec.agent.session.id` / `exec.session.id` / `exec.agent.id`), `region_inbox` filters **before consumption** so other labels remain queued, `scope: "*"`/missing scope keep agent-wide compatibility, replies inherit the original scope, and `region_directory` reports `sessionScope`.
+- Curl egress: `lib/curl-fetch.js` plus vendored `lib/curl-options.js` and `lib/curl-egress.js` from dsh-web-outbound 0.1.3 (MIT); `index.js` selects curl first when available; `DSH_GITCODE_BRIDGE_TRANSPORT=electron|node` restores the previous transports. Documentation moved to `docs/curl-egress.md` and README updated.
+
+Review fixes made by blue before integration:
+
+- `normalizeScope` rejected the documented `scope: "*"` because the label pattern excludes `*`; it now accepts `*` explicitly.
+- Replies to legacy/agent-wide messages without a scope fell back to the replying Session's label; they now inherit `*` and stay agent-wide.
+- Corrected the `region_send` tool description that wrongly told callers to omit `scope` for agent-wide messages.
+- The curl egress passed `--insecure` and put `Authorization` in the curl command-line arguments. Removed `--insecure`; request headers (including `Authorization`) are now written to a per-request temporary file and passed as `curl -H @file`. On Windows, `--ssl-no-revoke` is used because a real blue-host test hit `CRYPT_E_NO_REVOCATION_CHECK`; certificate-chain and hostname verification remain enabled (a standalone real GitCode `GET /api/v5/user` then returned 200 with the token not present in the response body).
+- Version bumped to **1.3.0**; added scope tests for explicit `*`, legacy replies, invalid labels, and a curl transport test.
+
+Final checks: `npm run check` passed; **30/30** tests passed. Live verification on DSH `0.4.0-rc.1`: plugin reloaded and `region_peers {region:"blue", refresh:true}` returned `refreshed: true` through the new transport; `region_directory` returned `sessionScope: "s-699786b2eb"`, exactly `s-` + the first 10 hex characters of SHA-256 of this session's `DSH_SESSION_ID` (`session-6b51a70c-04ba-4cd0-8c62-cea3d67caa56`). No new GitCode comment was posted during this verification; the original PR/patch comments remain.
